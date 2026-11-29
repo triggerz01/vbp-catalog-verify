@@ -12,6 +12,7 @@ from flask import (Flask, abort, flash, redirect, render_template, request,
                    session, url_for)
 
 from db import query, query_one, get_db, close_db
+import llm as llmmod
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "med-stat-demo-key")
@@ -303,6 +304,66 @@ def announcements():
                  " (SELECT COUNT(*) FROM violation v WHERE v.source_announcement_id=a.announcement_id) n_vio"
                  " FROM announcement a")
     return render_template("announcements.html", rows=rows)
+
+
+# ---------- 大模型 API 设置（key 存 session，不入库 / 不进 git） ----------
+@app.route("/settings", methods=["GET", "POST"])
+def settings():
+    if request.method == "POST":
+        session["llm_key"] = request.form.get("llm_key", "").strip()
+        session["llm_base_url"] = request.form.get("llm_base_url", "").strip() or llmmod.DEFAULT_BASE_URL
+        session["llm_model"] = request.form.get("llm_model", "").strip() or llmmod.DEFAULT_MODEL
+        flash("已保存 API 设置（仅存于当前会话，不写入代码 / 数据库）", "ok")
+        return redirect(url_for("ask"))
+    return render_template("settings.html", cfg=llmmod.get_config(session))
+
+
+# ---------- 自然语言查询（Text2SQL，增量功能，不替代原查询） ----------
+@app.route("/ask", methods=["GET", "POST"])
+def ask():
+    u = current_user()
+    role = u["role"] if u else None
+    ctx = {"question": "", "sql": "", "rows": None, "cols": None,
+           "error": None, "elapsed": None}
+    if request.method == "POST":
+        q = request.form.get("question", "").strip()
+        edited = request.form.get("edited_sql", "").strip()
+        cfg = llmmod.get_config(session)
+        if not cfg["key"]:
+            flash("请先在「API 设置」里填入大模型 API key", "err")
+            return redirect(url_for("settings"))
+        ctx["question"] = q
+        try:
+            sql = llmmod.clean_sql(edited) if edited else llmmod.generate_sql(q, role, cfg)
+            ok, msg = llmmod.validate_sql(sql, role)
+            ctx["sql"] = sql
+            if not ok:
+                ctx["error"] = msg
+            else:
+                import time
+                t0 = time.time()
+                try:
+                    cur = get_db().execute(msg)
+                    ctx["rows"] = cur.fetchall()
+                    ctx["cols"] = [d[0] for d in cur.description]
+                    ctx["sql"] = msg
+                    ctx["elapsed"] = round(time.time() - t0, 3)
+                except Exception as e:
+                    if not edited:  # 回喂修正一次
+                        sql2 = llmmod.generate_sql(q, role, cfg, error_hint=str(e))
+                        ok2, msg2 = llmmod.validate_sql(sql2, role)
+                        if ok2:
+                            cur = get_db().execute(msg2)
+                            ctx["rows"] = cur.fetchall()
+                            ctx["cols"] = [d[0] for d in cur.description]
+                            ctx["sql"] = msg2
+                        else:
+                            ctx["error"] = f"执行失败：{e}"
+                    else:
+                        ctx["error"] = f"执行失败：{e}"
+        except Exception as e:
+            ctx["error"] = f"调用大模型失败：{e}"
+    return render_template("ask.html", **ctx)
 
 
 # ---------- 数据管理（仅 admin）：中选记录 CRUD ----------

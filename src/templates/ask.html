@@ -1,0 +1,50 @@
+{% extends "base.html" %}{% block t %}智能查询{% endblock %}
+{% block body %}
+<div class="crumb"><a href="{{ url_for('index') }}">工作台</a> / 智能查询</div>
+<h1>智能查询（自然语言 → SQL）</h1>
+<p class="page-sub">用大白话查数据库。生成的 SQL 公开可核对、可编辑；仅只读 SELECT，按你的角色收窄可查询范围。<a class="link" href="{{ url_for('settings') }}">API 设置</a></p>
+
+<div class="panel">
+  <form method="post">
+    <textarea name="question" rows="2" style="width:100%;font-size:16px" placeholder="例如：查一下珠海和凡中标的药和价格 / 哪些药集采中选但没进医保">{{ question }}</textarea>
+    <p style="margin-top:10px"><button class="btn">生成 SQL</button>
+      <a class="btn ghost" href="{{ url_for('settings') }}">API 设置</a></p>
+  </form>
+</div>
+
+{% if sql %}
+<div class="panel">
+  <h2>SQL 预览（可编辑后执行）</h2>
+  <form method="post">
+    <input type="hidden" name="question" value="{{ question }}">
+    <textarea name="edited_sql" rows="4" style="width:100%;font-family:monospace;font-size:14px">{{ sql }}</textarea>
+    <p style="margin-top:10px"><button class="btn teal">执行查询</button></p>
+  </form>
+</div>
+{% endif %}
+
+{% if error %}<div class="flash err">{{ error }}</div>{% endif %}
+
+{% if rows is not none %}
+<div class="panel">
+  <h2>查询结果（{{ rows|length }} 行{% if elapsed %} · {{ elapsed }}s{% endif %}）</h2>
+  <table>
+    <thead><tr>{% for c in cols %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+    <tbody>
+      {% for r in rows %}<tr>{% for c in cols %}<td>{{ r[c] }}</td>{% endfor %}</tr>{% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+
+<div class="panel">
+  <h2>示例问题</h2>
+  <ul class="clean">
+    <li>查一下珠海和凡中标的药和价格</li>
+    <li>哪些药集采中选但没进医保？</li>
+    <li>同品种里价差最大的是哪个？</li>
+    <li>吡拉西坦在医保目录里是甲类还是乙类？</li>
+  </ul>
+  <p class="muted">提示：本功能为增量的智能入口，不影响上方「中选记录 / 医保目录」等常规查询。</p>
+</div>
+{% endblock %}

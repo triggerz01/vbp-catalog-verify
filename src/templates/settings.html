@@ -1,0 +1,15 @@
+{% extends "base.html" %}{% block t %}API 设置{% endblock %}
+{% block body %}
+<div class="crumb"><a href="{{ url_for('index') }}">工作台</a> / 大模型 API 设置</div>
+<h1>大模型 API 设置</h1>
+<p class="page-sub">用于「智能查询」的 Text2SQL。API key 仅保存在当前浏览器会话，不写入代码、数据库或 Git 仓库。</p>
+<div class="panel" style="max-width:560px">
+  <form method="post">
+    <p>接口地址（base_url）：<input name="llm_base_url" value="{{ cfg.base_url }}" size="42"></p>
+    <p>模型（model）：<input name="llm_model" value="{{ cfg.model }}"></p>
+    <p>API key：<input type="password" name="llm_key" value="{{ cfg.key }}" placeholder="sk-..." size="42"></p>
+    <p><button class="btn">保存并去智能查询</button></p>
+  </form>
+  <p class="muted">默认 DeepSeek（OpenAI 兼容接口）。也可填任意 OpenAI 兼容服务的地址与模型。key 只存当前会话，关闭浏览器即失效。</p>
+</div>
+{% endblock %}

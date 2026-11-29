@@ -125,6 +125,23 @@ def main():
     check("删除302", r.status_code == 302)
     check("删除后404", c.get(f"/selected/{sid}").status_code == 404)
 
+    print("== Text2SQL 安全与页面（不依赖外部 API） ==")
+    check("/ask=200", c.get("/ask").status_code == 200)
+    check("/settings=200", c.get("/settings").status_code == 200)
+    import llm as llmmod
+    ok, _ = llmmod.validate_sql("SELECT * FROM selected_item", "researcher")
+    check("SELECT 放行", ok)
+    ok, _ = llmmod.validate_sql("DROP TABLE selected_item", "admin")
+    check("DROP 拦截", not ok)
+    ok, _ = llmmod.validate_sql("SELECT * FROM user_account", "admin")
+    check("敏感表拦截", not ok)
+    ok, _ = llmmod.validate_sql("SELECT * FROM v_violation_conflict", None)
+    check("公众查视图拦截", not ok)
+    ok, _ = llmmod.validate_sql("SELECT * FROM v_violation_conflict", "researcher")
+    check("角色可查视图", ok)
+    ok, msg = llmmod.validate_sql("SELECT * FROM selected_item", "admin")
+    check("无LIMIT自动补200", ok and "limit 200" in msg.lower())
+
     print(f"\n结果：{passed}/{passed+failed} 通过")
     shutil.rmtree(TMP, ignore_errors=True)
     return 1 if failed else 0

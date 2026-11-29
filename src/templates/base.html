@@ -18,6 +18,7 @@
       <a href="{{ url_for('verify') }}" class="{{ 'active' if request.endpoint=='verify' }}">核验中心</a>
       <a href="{{ url_for('stats') }}" class="{{ 'active' if request.endpoint=='stats' }}">统计分析</a>
     {% endif %}
+    <a href="{{ url_for('ask') }}" class="{{ 'active' if request.endpoint=='ask' }}">智能查询</a>
     <a href="{{ url_for('announcements') }}" class="{{ 'active' if request.endpoint=='announcements' }}">公告</a>
   </nav>
   <div class="topbar-right">
