@@ -14,13 +14,18 @@ python -m pip install flask
 cd src
 python parse_supply.py     # 供应清单文本 -> CSV（121 条）
 python parse_catalog.py    # 医保目录解析 + 品种匹配（41 品种 / 76 条目）
+
+# 如需从批文 ZIP、附件重新生成核验台账，先 pip install pdfplumber lxml openpyxl（test_verified_data.py 也使用这些依赖）
+# python parse_provincial.py
+# python parse_verified.py
 python build_db.py         # 建表 + 导入 -> med_stat.sqlite
 
 # 3) 启动
 python app.py              # 默认 127.0.0.1:5000
 
 # 4) 端到端测试（在库副本上跑，不动样本库）
-python test_backend.py     # 期望：29/29 通过
+python test_backend.py     # 期望：53/53 通过
+python test_verified_data.py  # 全量回查原始注册记录及入库关联
 ```
 
 > 数据快照已随仓库提供（`data/raw/*.txt`），无需联网即可复现建库。
@@ -43,12 +48,12 @@ python test_backend.py     # 期望：29/29 通过
 | 数据 | 来源 | 性质 |
 |---|---|---|
 | 第九批集采中选/备供清单（121 条） | 联采办公告 PDF（天津医保局转载） | **真实** |
-| 企业（99 家） | 同上清单提取 | **真实** |
+| 企业（458 个名称） | 清单列名企业、违规案例和 2020 注册快照生产企业；资本类型待核实 | **真实** |
 | 医保目录条目（76 条，西药/星号条目） | 国家医保局 2023 版目录 PDF（187 页） | **真实** |
 | 违规公告（珠海和凡取消资格、华北制药断供） | 联采办/省医保局公告 | **真实** |
 | 公告（5 条，含来源 URL） | 联采办/国家医保局 | **真实** |
-| 药品批准文号 approval_no | 模拟占位（待 NMPA/第三方批文库替换） | **模拟** |
-| 供应省份 supply_province | 模拟抽样（真实应来自各省执行公告） | **模拟** |
+| 药品批准文号 approval_no | 2020 年国产、进口注册快照及天津 2024 年医保附件；匹配 105 条清单记录，其余 16 条使用 DEMO-B9 前缀 | **真实／模拟分别标注** |
+| 供应省份 supply_province | 地方清单、全国中选和备供分配，共 161 对去重历史关系，涉及 25 个地区 | **真实（历史）** |
 | 用户账号 | 课程演示 | **模拟** |
 
 真实核验点（无需编造）：
@@ -67,7 +72,7 @@ src/
   build_db.py              建库 + 导入 + 核验自检
   db.py                    连接与查询助手
   app.py                   全部路由 / 登录 / 角色装饰器 / 事务
-  test_backend.py          端到端测试（29 项断言）
+  test_backend.py          端到端测试（53 项断言）
   templates/  static/      Jinja 模板与样式
 docs/
   build_er.py              教材式 ER 图生成器（纯标准库）
@@ -98,8 +103,8 @@ data/
 
 ## 六、已知边界（报告如实写）
 
-1. **批文号为模拟**：NMPA 官方不可批量获取（逐条+验证码），当前 drug.approval_no 为占位；generic_name/core_name 为真实通用名。可替换为 GitHub `shi-yuan/nmpa-data` 子集。
-2. **供应省份为模拟**：真实供应省份分散于各省医保局执行公告，当前抽样分配仅作演示，库内 `data_kind='模拟'` 标注。
+1. **历史注册与当前状态**：1,124 条可定位到 2020 快照原文，范围为本批 39 个通用名（批次清单共 41 个）。另有 73 个此前未收录的批准文号可定位到天津官方附件。当前是否在产或注销均待核实。原核验视图只把“在产”计为有效，因此命中表示库内缺少在产证据，不能据此认定无批文。本次没有改变页面及视图逻辑。
+2. **供应地区**：天津 121 行全按当地清单核对。重庆快照保留原表标题、行列和文字。地方附件与全国分配分别标明来源，均只关联至能够唯一确认的清单产品。后者的价格是公告中选价。无证据的地区不作随机补全。沿用历史清单时请结合取消资格公告，不能当成当前仍在供。
 3. **医保目录为子集**：只解析了本批集采品种涉及的西药条目（76 条），非全量 3088 条。
 4. **权限在应用层**：SQLite 无 GRANT，行级可见性由应用层 WHERE 控制。
 5. **名称匹配规则**：跨源匹配用"通用名去盐基/括号别名的核心名"互相包含，存在同名异物风险，已在 drug_match.csv 留台账供人工复核。
@@ -108,3 +113,47 @@ data/
 ## 七、AI 使用说明（大作业要求）
 
 本项目由 WorkBuddy（AI 编程助手）辅助完成：ER 图设计、DDL、PDF 文本解析规则、Flask 路由与模板、测试用例均由 AI 生成初稿，再经人工核对真实数据来源与解析正确性（如盐基剥离误伤"硫酸镁"、目录星号条目同编号不同盐基等问题均为人工核对原文后修正）。
+
+## 本次数据交接与复核
+
+- 批文来源：[shi-yuan/nmpa-data 固定版本](https://github.com/shi-yuan/nmpa-data/tree/3fb36739a06400b0300224833a4bff7c9a689694/药品/2020)。这是第三方保存的历史注册信息。国产包保留原 ZIP，进口包为原 JSON 无损压缩。国产 1,037 条、进口 87 条；进口沿用原注册证号。每一条的 ZIP、成员名、从 1 开始的数组位置见 `nmpa_subset.csv`。
+- [天津第九批供应清单](https://ylbz.tj.gov.cn/xwzx/tzgg/202402/W020240227639820302438.pdf)、[重庆第九批执行公告](https://ylbzj.cq.gov.cn/zwgk_535/gstz/202403/t20240305_12997497_wap.html)、[江苏医保局公开的全国第九批中选表](https://ybj.jiangsu.gov.cn/module/download/downfile.jsp?classid=0&filename=4ef4a28f5e2545e5b7914d6d0509c8e5.pdf)。178 行证据去重为 161 对品规—省份；地方附件与全国分配的口径及页行索引见 `supply_real.csv`。
+- `approval_match.csv` 覆盖 121 个原序号。清单全品名、主企业全称、剂型、规格一致且只有一个证号才关联。核心名只用于限定品种范围。同名异企、浓度或剂型不同、复方成分不清、仅同属一个企业集团均不足以关联。未匹配的逐条保留模拟标记；不会借用同通用名另一厂家的证号。
+- 原天津 PDF 部分表格文字跨行，原 CSV 序号 86 的规格为“1ml:100μ”，单位不完整。未补猜单位，也未为该条关联真实批文。省份关系仅采信其原清单序号、地区、角色与报价。
+- 复核样例：序号 2、23、25、27、31 的批文依次为国药准字 H20058153、H20063822、H20044450、H20163024、H20080683；用上述 CSV 的成员名和数组位置可核对原始药名、企业、规格和剂型。
+
+
+### 本轮增补数据及使用口径
+
+| 文件 | 条数 | 查阅方法 |
+|---|---:|---|
+| national_prices.csv | 270 | 全国中选代表品原表第 1–17 页全部数据行。按 provinces 拆分可查询 31 个省级地区的公告分配。price 为该行计价单位的中选价。来源、页行随记录保存。 |
+| regional_prices.csv | 1,099 | 含北京、湖南、陕西、青海、重庆、广东、西藏、福建、湖北及江苏，按 role 区分主供、备供、第二备供等。每行附原附件链接和表格行或 PDF 页、序号。计价单位、转换比和申报企业按原表提供情况填写。北京附件另含备注，分析个别规格时请对照原表。 |
+| regional_approvals.csv | 73 | 与 1,124 条注册快照合计 1,197 个不同证号。manufacturer 沿用项目的列首企业，涉及受托生产时，完整企业组合可在天津原文摘录与 supply_batch9.csv 中核对。 |
+| approval_match.csv | 121 | 105 条有真实批文关联，16 条仍为模拟。tianjin_source_lines 指向 data/raw/tianjin_register_extract.json 中的文字摘录，含原表序号及本地目录编码，可回查官方 PDF。该 JSON 仅保留本次核对相关行。 |
+| supply_real.csv | 178 | 按 seq 与 province 去重后，SQLite 收录 161 对历史关系。其中天津 121 对，其他 24 个地区共 40 对。地方清单及全国分配可能同时证明同一对关系。 |
+
+地方报价与全国代表品全集独立存为 CSV，可直接查阅。只有药名、剂型、规格、企业、包装、单位、价格和清单角色都支持唯一对应的记录才写入原库的供应关系。比如陕西的 136 行均可查阅原价，本轮没有将其挂到天津的 121 个序号上。各地实际供货量、现行批文状态及当前执行价须另查同期公告。
+
+来源附件：
+
+- [北京主供](https://ybj.beijing.gov.cn/tzgg2022/202403/P020240326422387080968.xlsx)、[北京备供](https://ybj.beijing.gov.cn/tzgg2022/202403/P020240326422387252696.xlsx)。
+- [湖南主供](https://ybj.hunan.gov.cn/ybj/first113541/firstF/f3113607/202403/33250782/files/ecaa865385a64b26bcaab65b6ec3a3c0.xlsx)、[湖南备供](https://ybj.hunan.gov.cn/ybj/first113541/firstF/f3113607/202403/33250782/files/fc31131c71444ea096c1e7dfd36a239f.xlsx)。
+- [陕西附件 1](https://ybj.shaanxi.gov.cn/zfxxgk/fdzdgknr/zcwj/202503/P020250314554768675370.pdf)、[天津医保注册字段与批准文号原表](https://ylbz.tj.gov.cn/xwzx/tzgg/202403/W020240301587606682356.pdf)。
+
+### 全国与地方的供应来源
+
+| 表 | 行数 | 适用问题 |
+|---|---:|---|
+| province_awards | 2,542 | 全国公告的 31 张中选分省表、31 张备供分省表，各 1,271 行。按 province、role 查某个地区在该次公告中分配给谁。含兵团计入新疆。 |
+| regional_prices | 1,099 | 十个地区的地方清单。天津 121 行另见 supply_batch9。price_basis 区分中选价、企业申报价与挂网价，role 保留备供顺位。医保代码只在抄录了原表明确代码时填写。 |
+| national_supply_pack | 367 | 全国供应清单的品规、企业、包装方式和报价。与 270 行全国中选代表品的口径不同。 |
+| province_coverage.csv | 31 | 每个省级地区的全国中选数、备供数、地方结构化数、地方来源及采集状态。地方明细同时计入天津原清单，各表之间不能直接相加计算唯一产品数。 |
+
+**数据出处与差异。** 全国中选原件取自江苏省医保局。全国备供与包装供应清单取自湖南药事服务网保存的联采办附件；这两份下载件未取得与发布站原件的哈希比对。分省表每一行都保留页行。同一附件内按省份、药名、剂型、包装、单位、企业、价格与全国汇总表核对，共 2,480 行相符、62 行未完全吻合；check_status 标出差异。两张表同属一份公告。全国备供新增入库关联只使用两处相符的行。全国分配不能证明实际配送、某家医院实际成交或今天仍有效。
+
+[联采办发布页](https://www.smpaa.cn/gjsdcg/2023/11/16/13034.shtml) · [官方备供附件](https://www.smpaa.cn/gjsdcg/files/file10626.pdf) · [官方包装供应附件](https://www.smpaa.cn/gjsdcg/files/file10743.pdf) · [备供下载件](https://www.hnysfww.com/data/article/1700548240218047213.pdf) · [包装下载件](https://www.hnysfww.com/data/article/1700548286797474029.pdf)
+
+**地方附件。** 福建取省采购中心的供应清单，西藏、广东、青海分别保留主供、备供及第二备供。青海的第二备供价格为企业申报价，广东的第二备供价格为挂网价格。重庆保留原表的三个供应角色。江苏只收残缺规格公告全部 3 条；湖北只收扫描附件 1、2 中药名、剂型、包装规格、计价单位、企业及价格有另一条同品规记录佐证的 105 行，回查用附件号和序号。湖北附件 3 起涉及其他采购项目。甘肃与吉林的执行文件已归档，可供查阅。地方附件直链另见 local_source_urls.json 与各 CSV。
+
+[广东供应公告](https://www.gdmede.com.cn/announcement/collect/detail?id=1768203908116647936) · [福建](https://ybj.fujian.gov.cn/ztzl/yxcg/ggtz/202402/t20240227_6406174.htm) · [青海](https://ybj.qinghai.gov.cn/2024-03/14/c_1130089379.htm) · [西藏](https://ggfw.ylbzj.xizang.gov.cn/webPortal/detail.html?CatalogId=2&infoId=418549) · [江苏](https://ybj.jiangsu.gov.cn/art/2024/3/18/art_73935_11180453.html) · [湖北原件](https://ybj.hubei.gov.cn/hbsyyjghzbcgglfww/tzgg_zcw/202403/P020240315384015040369.pdf) · [甘肃](https://www.zhangye.gov.cn/zyszfxxgk/fdzdgknr_5657/zdmsxx/ylbz/202403/t20240314_1199276.html) · [吉林](https://xxgk.jl.gov.cn/zsjg/fgw/xxgkmlqy/202403/t20240328_8887809.html)

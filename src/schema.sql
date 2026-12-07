@@ -11,7 +11,7 @@ CREATE TABLE manufacturer (
   name            TEXT NOT NULL UNIQUE,            -- 企业名称
   uscc            TEXT UNIQUE,                     -- 统一社会信用代码
   type            TEXT NOT NULL DEFAULT '中资'
-                  CHECK(type IN ('中资','外资')),
+                  CHECK(type IN ('中资','外资','待核实')),
   data_kind       TEXT NOT NULL DEFAULT '真实'
                   CHECK(data_kind IN ('真实','模拟'))
 );
@@ -26,7 +26,7 @@ CREATE TABLE drug (
   specification   TEXT,
   manufacturer_id INTEGER REFERENCES manufacturer(manufacturer_id),
   status          TEXT NOT NULL DEFAULT '在产'
-                  CHECK(status IN ('在产','注销')),
+                  CHECK(status IN ('在产','注销','待核实')),
   data_kind       TEXT NOT NULL DEFAULT '模拟'
                   CHECK(data_kind IN ('真实','模拟'))
 );
