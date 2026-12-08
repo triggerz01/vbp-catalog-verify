@@ -20,6 +20,24 @@ app.teardown_appcontext(close_db)
 
 ROLES = {"admin": "管理员", "hospital": "医院采购", "pharma": "药企合规",
          "researcher": "研究员", "public": "公众"}
+PROVINCES = ["北京", "天津", "上海", "重庆", "河北", "山西", "辽宁", "吉林", "黑龙江",
+             "江苏", "浙江", "安徽", "福建", "江西", "山东", "河南", "湖北", "湖南",
+             "广东", "海南", "四川", "贵州", "云南", "陕西", "甘肃", "青海", "内蒙古",
+             "广西", "西藏", "宁夏", "新疆"]
+
+
+def province_choices():
+    """表单列出所有已收录省份，避免保存时遗漏数据库中的值。"""
+    return sorted(set(PROVINCES) | {r["province"] for r in query("SELECT DISTINCT province FROM supply_province")})
+
+
+def unmatched_selected_catalog():
+    """仅核对中选记录关联的品种；一个品种的多条批文只显示一次。"""
+    return query(
+        "SELECT DISTINCT d.generic_name, d.core_name FROM selected_item s "
+        "JOIN drug d ON d.drug_id=s.drug_id WHERE NOT EXISTS("
+        " SELECT 1 FROM catalog_entry c WHERE c.norm_name LIKE '%'||d.core_name||'%'"
+        " OR d.core_name LIKE '%'||c.norm_name||'%')")
 
 
 # ---------- 登录与角色 ----------
@@ -95,7 +113,10 @@ def index():
         "no_approval": query_one("SELECT COUNT(*) c FROM v_catalog_no_approval")["c"],
     }
     conflicts = query("SELECT * FROM v_violation_conflict")
-    return render_template("index.html", stats=stats, conflicts=conflicts)
+    drug_kinds = query("SELECT data_kind, COUNT(*) n FROM drug GROUP BY data_kind ORDER BY data_kind")
+    province_kinds = query("SELECT data_kind, COUNT(*) n FROM supply_province GROUP BY data_kind ORDER BY data_kind")
+    return render_template("index.html", stats=stats, conflicts=conflicts,
+                           drug_kinds=drug_kinds, province_kinds=province_kinds)
 
 
 # ---------- 角色工作台（登录后按服务端角色渲染） ----------
@@ -114,10 +135,7 @@ def workspace():
         "announcement": query_one("SELECT COUNT(*) c FROM announcement")["c"],
     }
     conflicts = query("SELECT * FROM v_violation_conflict")
-    not_in_catalog = query(
-        "SELECT d.generic_name FROM drug d WHERE NOT EXISTS("
-        " SELECT 1 FROM catalog_entry c WHERE c.norm_name LIKE '%'||d.core_name||'%'"
-        " OR d.core_name LIKE '%'||c.norm_name||'%')")
+    not_in_catalog = unmatched_selected_catalog()
     price_gap = query(
         "SELECT product_name, COUNT(*) n, ROUND(MIN(price),2) pmin, ROUND(MAX(price),2) pmax,"
         " ROUND(MAX(price)-MIN(price),2) gap FROM selected_item"
@@ -127,6 +145,10 @@ def workspace():
 
     if role == "hospital":
         ctx["prov_count"] = query_one("SELECT COUNT(DISTINCT province) c FROM supply_province")["c"]
+        ctx["province_kinds"] = query(
+            "SELECT data_kind, COUNT(*) n, COUNT(DISTINCT province) provinces "
+            "FROM supply_province GROUP BY data_kind ORDER BY data_kind")
+        ctx["provinces"] = query("SELECT DISTINCT province FROM supply_province ORDER BY province")
         ctx["cat_ab"] = query("SELECT category,COUNT(*) n FROM catalog_entry GROUP BY category")
         return render_template("ws_hospital.html", **ctx)
 
@@ -148,6 +170,9 @@ def workspace():
 
     if role == "admin":
         ctx["mock_stat"] = query("SELECT data_kind,COUNT(*) n FROM selected_item GROUP BY data_kind")
+        ctx["drug_kinds"] = query("SELECT data_kind, COUNT(*) n FROM drug GROUP BY data_kind ORDER BY data_kind")
+        ctx["province_kinds"] = query(
+            "SELECT data_kind, COUNT(*) n FROM supply_province GROUP BY data_kind ORDER BY data_kind")
         return render_template("ws_admin.html", **ctx)
 
     return redirect(url_for("index"))
@@ -197,6 +222,8 @@ def selected_detail(sid):
     if not s:
         abort(404)
     provs = query("SELECT province,data_kind FROM supply_province WHERE selected_id=?", (sid,))
+    approval = query_one("SELECT d.data_kind, d.status FROM selected_item s "
+                         "LEFT JOIN drug d ON d.drug_id=s.drug_id WHERE s.selected_id=?", (sid,))
     # 同品种其它中选/备供记录（价格对比）
     peers = query("SELECT s.selected_id,s.seq_no,m.name mfr,s.price,s.remark FROM selected_item s "
                   "LEFT JOIN manufacturer m ON m.manufacturer_id=s.manufacturer_id "
@@ -211,7 +238,8 @@ def selected_detail(sid):
                  "OR EXISTS(SELECT 1 FROM drug d WHERE d.drug_id=(SELECT drug_id FROM selected_item WHERE selected_id=?) "
                  "AND (c.norm_name LIKE '%'||d.core_name||'%' OR d.core_name LIKE '%'||c.norm_name||'%'))",
                  (sid, sid))
-    return render_template("selected_detail.html", s=s, provs=provs, peers=peers, viols=viols, cats=cats)
+    return render_template("selected_detail.html", s=s, provs=provs, approval=approval,
+                           peers=peers, viols=viols, cats=cats)
 
 
 # ---------- 医保目录 ----------
@@ -267,10 +295,7 @@ def verify():
     conflict = query("SELECT * FROM v_violation_conflict")
     no_approval = query("SELECT * FROM v_catalog_no_approval")
     # 集采品种未入医保目录（按核心名找空）
-    not_in_catalog = query(
-        "SELECT d.drug_id, d.generic_name, d.core_name FROM drug d WHERE NOT EXISTS("
-        " SELECT 1 FROM catalog_entry c WHERE c.norm_name LIKE '%'||d.core_name||'%'"
-        " OR d.core_name LIKE '%'||c.norm_name||'%')")
+    not_in_catalog = unmatched_selected_catalog()
     # 同品种跨企业中选价差异（价格核验）
     price_gap = query(
         "SELECT product_name, COUNT(*) n, ROUND(MIN(price),2) pmin, ROUND(MAX(price),2) pmax,"
@@ -289,7 +314,8 @@ def stats():
                    "FROM selected_item s JOIN manufacturer m ON m.manufacturer_id=s.manufacturer_id "
                    "GROUP BY m.name HAVING n>=2 ORDER BY n DESC, avg_p DESC LIMIT 15")
     by_cat = query("SELECT category, COUNT(*) n FROM catalog_entry GROUP BY category")
-    by_prov = query("SELECT province, COUNT(*) n FROM supply_province GROUP BY province ORDER BY n DESC LIMIT 15")
+    by_prov = query("SELECT province, data_kind, COUNT(*) n FROM supply_province "
+                    "GROUP BY province, data_kind ORDER BY n DESC LIMIT 15")
     top_price = query("SELECT s.product_name, m.name mfr, s.price, s.remark FROM selected_item s "
                       "LEFT JOIN manufacturer m ON m.manufacturer_id=s.manufacturer_id ORDER BY s.price DESC LIMIT 10")
     return render_template("stats.html", by_remark=by_remark, by_mfr=by_mfr, by_cat=by_cat,
@@ -392,7 +418,8 @@ def admin_selected_new():
             db.execute("ROLLBACK")
             flash(f"新增失败：{e}", "err")
     mfrs = query("SELECT manufacturer_id,name FROM manufacturer ORDER BY name")
-    return render_template("admin_selected_form.html", mfrs=mfrs, s=None)
+    return render_template("admin_selected_form.html", mfrs=mfrs, s=None,
+                           province_options=province_choices(), real_provs=[])
 
 
 @app.route("/admin/selected/<int:sid>/edit", methods=["GET", "POST"])
@@ -410,7 +437,8 @@ def admin_selected_edit(sid):
                        "remark=?,status=?,manufacturer_id=? WHERE selected_id=?",
                        (f["product_name"], f["dosage_form"], f["specification"], float(f["price"]),
                         f["remark"], f["status"], int(f["manufacturer_id"]), sid))
-            db.execute("DELETE FROM supply_province WHERE selected_id=?", (sid,))
+            # 表单只管理模拟省份；真实省份来自公告，不能因编辑其它字段而丢失。
+            db.execute("DELETE FROM supply_province WHERE selected_id=? AND data_kind='模拟'", (sid,))
             for p in request.form.getlist("provinces"):
                 db.execute("INSERT OR IGNORE INTO supply_province(selected_id,province,data_kind) VALUES(?,?,'模拟')", (sid, p))
             db.execute("COMMIT")
@@ -420,8 +448,12 @@ def admin_selected_edit(sid):
             db.execute("ROLLBACK")
             flash(f"保存失败：{e}", "err")
     mfrs = query("SELECT manufacturer_id,name FROM manufacturer ORDER BY name")
-    provs = [r["province"] for r in query("SELECT province FROM supply_province WHERE selected_id=?", (sid,))]
-    return render_template("admin_selected_form.html", mfrs=mfrs, s=s, provs=provs)
+    provs = [r["province"] for r in query(
+        "SELECT province FROM supply_province WHERE selected_id=? AND data_kind='模拟'", (sid,))]
+    real_provs = [r["province"] for r in query(
+        "SELECT province FROM supply_province WHERE selected_id=? AND data_kind='真实'", (sid,))]
+    return render_template("admin_selected_form.html", mfrs=mfrs, s=s, provs=provs,
+                           real_provs=real_provs, province_options=province_choices())
 
 
 @app.route("/admin/selected/<int:sid>/delete", methods=["POST"])

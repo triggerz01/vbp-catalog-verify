@@ -39,11 +39,12 @@
 <div class="panel">
   <h2>数据质量</h2>
   <ul class="clean">
-    <li>集采中选但未入医保目录的品种（{{ not_in_catalog|length }} 个，需确认是否属预期）：
+    <li>本库目录样本未匹配到的集采品种（{{ not_in_catalog|length }} 个，待复核）：
       {% for d in not_in_catalog %}<span class="tag mock">{{ d.generic_name }}</span> {% endfor %}</li>
-    <li>目录内但无有效批文的品种：{{ stats.no_approval }} 个（见核验中心板块②）。</li>
+    <li>目录条目未匹配到标注在产的批文记录：{{ stats.no_approval }} 个（见核验中心板块②；当前状态待核实）。</li>
     <li>中选记录真实性：{% for d in mock_stat %}{{ d.data_kind }} {{ d.n }} 条{{ '；' if not loop.last }}{% endfor %}。</li>
-    <li>待复核项：供应省份为模拟数据；批文号为占位，待接入真实批文库。</li>
+    <li>批文记录：{% for k in drug_kinds %}{{ k.data_kind }} {{ k.n }} 条{{ '；' if not loop.last }}{% else %}暂无数据{% endfor %}。历史批文的当前状态待核实。</li>
+    <li>供应省份记录：{% for k in province_kinds %}{{ k.data_kind }} {{ k.n }} 条{{ '；' if not loop.last }}{% else %}暂无数据{% endfor %}。真实与模拟按条目标注。</li>
   </ul>
 </div>
 

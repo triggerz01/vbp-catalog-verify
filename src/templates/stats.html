@@ -19,9 +19,10 @@
   {% for r in by_cat %}<tr><td>{{ r.category }}</td><td>{{ r.n }}</td></tr>{% endfor %}
 </table>
 
-<h2>各省供应记录数（TOP15，模拟数据）</h2>
-<table><tr><th>省份</th><th>供应记录数</th></tr>
-  {% for r in by_prov %}<tr><td>{{ r.province }}</td><td>{{ r.n }}</td></tr>{% endfor %}
+<h2>各省供应记录数（按数据性质区分，TOP15）</h2>
+<p class="muted">统计当前收录的省份样本，不能代表完整供应范围。</p>
+<table><tr><th>省份</th><th>数据性质</th><th>供应记录数</th></tr>
+  {% for r in by_prov %}<tr><td>{{ r.province }}</td><td><span class="tag {{ 'real' if r.data_kind=='真实' else 'mock' }}">{{ r.data_kind }}</span></td><td>{{ r.n }}</td></tr>{% endfor %}
 </table>
 
 <h2>中选价 TOP10</h2>

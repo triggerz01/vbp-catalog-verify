@@ -86,6 +86,13 @@ def main():
     check("研究员可读核验中心", r.status_code == 200)
     check("核验1珠海和凡", "珠海和凡".encode() in r.data)
     check("核验3西地那非/地夸磷索钠", "西地那非".encode() in r.data and "地夸磷索钠".encode() in r.data)
+    check("历史批文结果标为待核实", "当前批准状态".encode() in r.data and "无有效批文".encode() not in r.data)
+    cx = sqlite3.connect(os.environ["DB_PATH"])
+    cx.execute("INSERT INTO drug(approval_no,generic_name,core_name,manufacturer_id,status,data_kind) "
+               "VALUES('TEST-NON-SELECTED','测试非中选药品','测试非中选药品',1,'在产','模拟')")
+    cx.commit()
+    cx.close()
+    check("目录核对不包含非中选药品", "测试非中选药品".encode() not in c.get("/verify").data)
     c.get("/logout")
 
     print("== 越权与管理员 ==")
@@ -106,11 +113,20 @@ def main():
     check("新增中选302", r.status_code == 302)
     sid = int(r.headers["Location"].rstrip("/").split("/")[-1])
     check("新增后可访问详情", c.get(f"/selected/{sid}").status_code == 200)
+    cx = sqlite3.connect(os.environ["DB_PATH"])
+    cx.execute("INSERT INTO supply_province(selected_id,province,data_kind) VALUES(?,?,'真实')", (sid, "青海"))
+    cx.commit()
+    cx.close()
+    check("详情逐条标明真实省份", "青海 · 真实".encode() in c.get(f"/selected/{sid}").data)
     r = c.post(f"/admin/selected/{sid}/edit", data={
         "product_name": "测试药品X改", "dosage_form": "片剂", "specification": "20mg",
         "price": "12.5", "remark": "中选药品", "status": "有效", "manufacturer_id": 1, "provinces": ["北京"]})
     check("编辑302", r.status_code == 302)
     check("编辑后名称生效", "测试药品X改".encode() in c.get(f"/selected/{sid}").data)
+    cx = sqlite3.connect(os.environ["DB_PATH"])
+    real_province = cx.execute("SELECT data_kind FROM supply_province WHERE selected_id=? AND province='青海'", (sid,)).fetchone()
+    cx.close()
+    check("编辑模拟省份保留真实省份", real_province == ("真实",))
     r = c.post("/admin/selected/new", data={
         "seq_no": 901, "product_name": "非法价", "dosage_form": "片剂", "specification": "1mg",
         "price": "-5", "pack_qty": 1, "pack_unit": "盒", "manufacturer_id": 1, "remark": "中选药品"},

@@ -21,12 +21,13 @@
     <option value="有效" {{ 'selected' if s and s.status=='有效' }}>有效</option>
     <option value="失效" {{ 'selected' if s and s.status=='失效' }}>失效</option>
   </select></p>
-  <p>供应省份（多选）：</p>
+  <p>模拟供应省份（多选；已收录的真实省份在下方保留）：</p>
   <div class="chk">
-    {% for p in ['北京','上海','山东','江苏','浙江','广东','四川','湖北','河南','辽宁','福建','安徽'] %}
+    {% for p in province_options %}
     <label><input type="checkbox" name="provinces" value="{{p}}" {{ 'checked' if provs and p in provs }}>{{p}}</label>
     {% endfor %}
   </div>
+  {% if real_provs %}<p class="muted">来自真实来源、不会被本表单修改：{% for p in real_provs %}<span class="tag real">{{ p }}</span> {% endfor %}</p>{% endif %}
   <p style="margin-top:14px"><button class="btn">保存</button>
      <a class="btn gray" href="{{ url_for('selected') }}">取消</a></p>
 </form>

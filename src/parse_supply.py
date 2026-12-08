@@ -111,6 +111,18 @@ def parse_body(seq: int, body: str, remark: str):
     dup = re.match(r"^(.*?)\s+\1\s*规格:?$", spec)
     if dup:
         spec = dup.group(1).strip()
+    # 原附件第 2、3、4、7、9 页：包装数量／包材有时位于第一个包装关键词之前。
+    boundary = re.search(r"\s+(?=(?:2支/盒每盒|200ml/瓶|100\s*mL/瓶|铝/$))", spec)
+    if boundary:
+        pack = spec[boundary.end():] + pack
+        spec = spec[:boundary.start()]
+        conf = "high"
+    subtype = re.match(r"^\((注射液|吸入溶液)\)\s*", spec)
+    if subtype:
+        form += "(" + subtype[1] + ")"
+        spec = spec[subtype.end():]
+    if spec.endswith("μ"):
+        conf = "medium"  # 原清单第 86 行单位不完整
     return dict(
         seq=seq, product_name=name, dosage_form=form, specification=spec,
         pack_desc=pack, pack_qty=qty, pack_unit=unit,

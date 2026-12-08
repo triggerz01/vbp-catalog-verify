@@ -10,7 +10,7 @@
   <form class="search" method="get" action="{{ url_for('selected') }}">
     <input name="q" placeholder="药品通用名（如 吡拉西坦）">
     <select name="province"><option value="">供应省份</option>
-      {% for p in ['山东','江苏','北京','上海','广东','浙江','四川','湖北','河南','辽宁','福建','安徽'] %}<option value="{{p}}">{{p}}</option>{% endfor %}
+      {% for p in provinces %}<option value="{{p.province}}">{{p.province}}</option>{% endfor %}
     </select>
     <button class="btn sm">查中选价与供应</button>
     <a class="btn ghost sm" href="{{ url_for('catalog') }}">查医保甲/乙类</a>
@@ -36,9 +36,9 @@
 <h2>采购相关指标</h2>
 <div class="cards">
   <div class="stat"><div class="n">{{ stats.selected }}</div><div class="l">中选 / 备供记录</div></div>
-  <div class="stat"><div class="n">{{ prov_count }}</div><div class="l">覆盖省份（模拟演示）</div></div>
+  <div class="stat"><div class="n">{{ prov_count }}</div><div class="l">样本所涉省份（含真实/模拟）</div></div>
   {% for c in cat_ab %}<div class="stat"><div class="n">{{ c.n }}</div><div class="l">医保{{ c.category }}类品种</div></div>{% endfor %}
   <div class="stat warn"><div class="n">{{ stats.conflict }}</div><div class="l">违规风险品种</div></div>
 </div>
-<p class="muted">口径提示：供应省份为模拟演示数据，正式采购以本省医保局执行公告为准；医保类别来自 2023 版真实目录。</p>
+<p class="muted">供应记录按数据性质：{% for k in province_kinds %}{{ k.data_kind }} {{ k.n }} 条、涉及 {{ k.provinces }} 省{{ '；' if not loop.last }}{% else %}暂无记录{% endfor %}。样本可能不完整，正式采购以本省医保局执行公告为准；医保类别来自本库 2023 版目录。</p>
 {% endblock %}

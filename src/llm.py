@@ -31,7 +31,8 @@ catalog_entry(医保目录条目): entry_id, catalog_version(2023), catalog_no(�
 violation(违规公告): violation_id, notice_no, manufacturer(企业名), product_name(药品名), viol_type(断供/取消资格), decision_date, action(处理措施), source_announcement_id, data_kind
 announcement(公告): announcement_id, notice_no, title, publisher, pub_date, url, ann_type, data_kind
 supply_province(供应省份): selected_id, province, data_kind
-视图 v_selected_full(中选全字段含企业批文公告), v_violation_conflict(已取消资格但中选仍有效), v_catalog_no_approval(目录内无有效批文)
+视图 v_selected_full(中选全字段含企业批文公告), v_violation_conflict(已取消资格但中选仍有效), v_catalog_no_approval(本库目录样本未匹配到标注在产的批文记录，历史数据不能证明当前批准状态)
+drug.status 是收录时的数据集标注或演示值，不代表当前监管状态；supply_province 仅为已收录省份样本。涉及真实性时按 data_kind 区分。
 """
 
 BAD_WORDS = re.compile(

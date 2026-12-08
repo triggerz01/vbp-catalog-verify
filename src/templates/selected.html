@@ -2,7 +2,7 @@
 {% block body %}
 <div class="crumb"><a href="{{ url_for('index') }}">工作台</a> / 数据查询 / 中选记录</div>
 <h1>中选 / 备供记录检索</h1>
-<p class="page-sub">按药品名、企业、备注、供应省份、价格区间组合检索；点药品名进入详情页，查看供应省份、同品种价格对比、目录匹配与违规命中。</p>
+<p class="page-sub">按药品名、企业、备注、供应省份、价格区间组合检索；省份筛选基于已收录样本，详情页逐条标注真实或模拟。</p>
 <form class="search" method="get">
   <input name="q" value="{{ request.args.get('q','') }}" placeholder="药品名">
   <input name="mfr" value="{{ request.args.get('mfr','') }}" placeholder="企业名">

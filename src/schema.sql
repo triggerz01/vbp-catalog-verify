@@ -1,6 +1,6 @@
 -- =============================================================
 -- 药品集采与医保目录交叉核验数据库 · DDL（SQLite）
--- 8 个业务实体 + 用户账号；主外键 / UNIQUE / CHECK / 索引 / 视图
+-- 核心业务、用户账号和批文来源证据；公告明细见 source_data.sql
 -- data_kind 字段区分「真实」与「模拟」数据（沿用 832 项目做法）
 -- =============================================================
 PRAGMA foreign_keys = ON;
@@ -11,7 +11,7 @@ CREATE TABLE manufacturer (
   name            TEXT NOT NULL UNIQUE,            -- 企业名称
   uscc            TEXT UNIQUE,                     -- 统一社会信用代码
   type            TEXT NOT NULL DEFAULT '中资'
-                  CHECK(type IN ('中资','外资')),
+                  CHECK(type IN ('中资','外资','待核实')),
   data_kind       TEXT NOT NULL DEFAULT '真实'
                   CHECK(data_kind IN ('真实','模拟'))
 );
@@ -26,10 +26,25 @@ CREATE TABLE drug (
   specification   TEXT,
   manufacturer_id INTEGER REFERENCES manufacturer(manufacturer_id),
   status          TEXT NOT NULL DEFAULT '在产'
-                  CHECK(status IN ('在产','注销')),
+                  CHECK(status IN ('在产','注销','待核实')),
   data_kind       TEXT NOT NULL DEFAULT '模拟'
                   CHECK(data_kind IN ('真实','模拟'))
 );
+
+-- ---------- 批文来源证据（同证号不同年份属性可并存） ----------
+CREATE TABLE approval_evidence (
+  approval_no     TEXT NOT NULL REFERENCES drug(approval_no),
+  source_type     TEXT NOT NULL CHECK(source_type IN ('nmpa_2020','tianjin_2024')),
+  source_locator  TEXT NOT NULL,
+  product_name    TEXT NOT NULL,
+  dosage_form     TEXT,
+  specification   TEXT,
+  manufacturer    TEXT,
+  source_url      TEXT NOT NULL,
+  data_kind       TEXT NOT NULL DEFAULT '真实' CHECK(data_kind = '真实'),
+  PRIMARY KEY (approval_no, source_type, source_locator)
+);
+CREATE INDEX idx_approval_evidence_no ON approval_evidence(approval_no, source_type);
 
 -- ---------- 集采批次 ----------
 CREATE TABLE vbp_batch (

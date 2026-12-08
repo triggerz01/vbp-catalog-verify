@@ -11,8 +11,8 @@
     <thead><tr><th>核验</th><th>口径（对应 SQL / 视图）</th><th>矛盾数</th><th>入口</th></tr></thead>
     <tbody>
       <tr><td>① 违规 vs 中选</td><td class="muted">v_violation_conflict：企业名+药品名弱关联，中选仍有效</td><td><span class="tag {{ 'bad' if stats.conflict else 'okk' }}">{{ stats.conflict }}</span></td><td><a class="link" href="{{ url_for('verify') }}">查看 →</a></td></tr>
-      <tr><td>② 目录 vs 批文</td><td class="muted">v_catalog_no_approval：目录内品种左外连接在产批文找空</td><td><span class="tag {{ 'bad' if stats.no_approval else 'okk' }}">{{ stats.no_approval }}</span></td><td><a class="link" href="{{ url_for('verify') }}">查看 →</a></td></tr>
-      <tr><td>③ 集采 vs 目录</td><td class="muted">drug 核心名在 catalog_entry 找空（集采中选未入医保）</td><td><span class="tag {{ 'bad' if not_in_catalog else 'okk' }}">{{ not_in_catalog|length }}</span></td><td><a class="link" href="{{ url_for('verify') }}">查看 →</a></td></tr>
+      <tr><td>② 目录 vs 批文</td><td class="muted">目录样本未匹配到本库标注在产的批文记录，当前状态待核实</td><td><span class="tag {{ 'bad' if stats.no_approval else 'okk' }}">{{ stats.no_approval }}</span></td><td><a class="link" href="{{ url_for('verify') }}">查看 →</a></td></tr>
+      <tr><td>③ 集采 vs 目录</td><td class="muted">中选记录关联品种在目录样本中找空并去重</td><td><span class="tag {{ 'bad' if not_in_catalog else 'okk' }}">{{ not_in_catalog|length }}</span></td><td><a class="link" href="{{ url_for('verify') }}">查看 →</a></td></tr>
       <tr><td>④ 同品种价格差</td><td class="muted">GROUP BY product_name，MAX−MIN &gt; 1 元</td><td><span class="tag">{{ price_gap|length }}</span></td><td><a class="link" href="{{ url_for('verify') }}">查看 →</a></td></tr>
     </tbody>
   </table>
@@ -23,7 +23,7 @@
   <h2>⚠ 当前核验发现</h2>
   <ul class="clean">
     {% for c in conflicts %}<li>【违规】{{ c.manufacturer }} · {{ c.product_name }}（{{ c.batch_no }} 第 {{ c.seq_no }} 条）取消资格但清单仍有效。</li>{% endfor %}
-    {% for d in not_in_catalog %}<li>【目录】{{ d.generic_name }}：集采中选但 2023 版医保目录未收录。</li>{% endfor %}
+    {% for d in not_in_catalog %}<li>【目录】{{ d.generic_name }}：本库 2023 版目录样本未匹配到，待复核。</li>{% endfor %}
     {% if not conflicts and not not_in_catalog %}<li class="muted">暂无矛盾。</li>{% endif %}
   </ul>
 </div>
