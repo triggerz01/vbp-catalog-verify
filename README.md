@@ -32,6 +32,8 @@ python test_source_data.py    # 四类全国/地方明细的入库及来源校�
 > 原始来源及处理后 CSV 已随仓库提供，重建数据库无需联网。
 > PDF→文本这一步如需重跑原始 PDF，可用 `pypdf` 或 WorkBuddy PDF 工具提取后覆盖 `data/raw/` 同名快照。
 
+测试智能查询时访问 `/ask`，先在 `/settings` 填写 DeepSeek 或其他 OpenAI 兼容服务的 API key、接口地址与模型。通过页面输入的 key 仅暂存于本机服务进程内，服务重启即清除；浏览器 Cookie 只保存随机会话标识。智能查询可只读访问四类公告明细表及批文来源证据表，真实模型生成需有效 key 和可用网络。
+
 ## 二、演示账号（口令统一 `meddemo`）
 
 | 账号 | 角色 | 权限 |
@@ -109,6 +111,7 @@ data/
 | 数据管理 | 中选记录增删改 | `/admin/selected/*` | 事务 + CHECK/UNIQUE 约束 |
 | 业务流程 | 标记失效（核验闭环） | `/admin/selected/<id>/invalidate` | UPDATE status + 视图联动 |
 | 用户与权限 | 登录 / 角色 | `/login` 装饰器 | pbkdf2 哈希 + admin_required |
+| 智能查询 | 自然语言生成只读 SQL 并展示结果 | `/ask` `/settings` | 表白名单 + 角色范围 + LIMIT；key 暂存于服务进程 |
 
 ## 六、已知边界（报告如实写）
 

@@ -332,16 +332,27 @@ def announcements():
     return render_template("announcements.html", rows=rows)
 
 
-# ---------- 大模型 API 设置（key 存 session，不入库 / 不进 git） ----------
+# ---------- 大模型 API 设置（key 存本机进程，Cookie 只存随机标识） ----------
 @app.route("/settings", methods=["GET", "POST"])
 def settings():
     if request.method == "POST":
-        session["llm_key"] = request.form.get("llm_key", "").strip()
+        if request.form.get("clear_key") == "1":
+            llmmod.clear_session_key(session)
+            flash("已清除当前会话保存的 API key，并停用环境变量回退", "ok")
+        elif request.form.get("llm_key", "").strip():
+            llmmod.set_session_key(session, request.form["llm_key"].strip())
+            flash("已保存 API 设置（key 暂存于本机服务进程）", "ok")
+        else:
+            # 空输入仅修改地址和模型，保留已配置的 key。
+            has_key = bool(llmmod.get_config(session)["key"])
+            flash("已保存地址和模型，原 API key 已保留" if has_key
+                  else "已保存地址和模型，尚未配置 API key", "ok")
         session["llm_base_url"] = request.form.get("llm_base_url", "").strip() or llmmod.DEFAULT_BASE_URL
         session["llm_model"] = request.form.get("llm_model", "").strip() or llmmod.DEFAULT_MODEL
-        flash("已保存 API 设置（仅存于当前会话，不写入代码 / 数据库）", "ok")
         return redirect(url_for("ask"))
-    return render_template("settings.html", cfg=llmmod.get_config(session))
+    cfg = llmmod.get_config(session)
+    return render_template("settings.html", base_url=cfg["base_url"],
+                           model=cfg["model"], has_key=bool(cfg["key"]))
 
 
 # ---------- 自然语言查询（Text2SQL，增量功能，不替代原查询） ----------

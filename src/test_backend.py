@@ -4,6 +4,7 @@ import os
 import shutil
 import sqlite3
 import tempfile
+from http.cookies import SimpleCookie
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -157,6 +158,57 @@ def main():
     check("角色可查视图", ok)
     ok, msg = llmmod.validate_sql("SELECT * FROM selected_item", "admin")
     check("无LIMIT自动补200", ok and "limit 200" in msg.lower())
+    for table in ["approval_evidence", "national_price", "regional_price",
+                  "province_award", "national_supply_pack"]:
+        ok, _ = llmmod.validate_sql(f"SELECT COUNT(*) FROM {table}", None)
+        check(f"新来源表 {table} 可只读查询", ok)
+
+    ai = app.test_client()
+    key = "test-secret-not-in-cookie-462b6c"
+    r = ai.post("/settings", data={"llm_key": key, "llm_base_url": "", "llm_model": ""})
+    check("API 设置保存后跳智能查询", r.status_code == 302 and r.headers["Location"].endswith("/ask"))
+    cookie = SimpleCookie()
+    cookie.load(r.headers.get("Set-Cookie", ""))
+    cookie_name = app.config.get("SESSION_COOKIE_NAME", "session")
+    signed_cookie = cookie[cookie_name].value
+    cookie_data = app.session_interface.get_signing_serializer(app).loads(signed_cookie)
+    check("Cookie 不含 API key", bool(cookie_data.get("llm_session_id"))
+          and "llm_key" not in cookie_data and key not in str(cookie_data)
+          and key not in signed_cookie)
+    check("设置页不回填 API key", key.encode() not in ai.get("/settings").data)
+
+    sql = "SELECT COUNT(*) AS n FROM national_price"
+    r = ai.post("/ask", data={"edited_sql": sql})
+    check("手动 SQL 可端到端查询新来源表", r.status_code == 200
+          and "查询结果".encode() in r.data and sql.encode() in r.data)
+    r = ai.post("/ask", data={"edited_sql": "SELECT * FROM user_account"})
+    check("手动 SQL 拦截敏感表", "禁止访问敏感表".encode() in r.data)
+
+    calls = []
+    original_generate_sql = llmmod.generate_sql
+    try:
+        def fake_generate_sql(question, role, cfg, error_hint=None):
+            calls.append((question, role, cfg["key"]))
+            return "SELECT COUNT(*) AS n FROM national_price"
+        llmmod.generate_sql = fake_generate_sql
+        r = ai.post("/ask", data={"question": "全国价有多少条？"})
+        check("自然语言生成按钮完成查询和渲染", r.status_code == 200
+              and "查询结果".encode() in r.data and calls == [("全国价有多少条？", None, key)])
+    finally:
+        llmmod.generate_sql = original_generate_sql
+
+    ai.post("/settings", data={"llm_key": "", "llm_model": "local-test-model"})
+    check("空输入保留已配置 key", "查询结果".encode() in ai.post(
+        "/ask", data={"edited_sql": sql}).data)
+    with ai.session_transaction() as sess:
+        sess["llm_key"] = "legacy-cookie-secret"
+    ai.get("/settings")
+    with ai.session_transaction() as sess:
+        check("旧 Cookie 中的 key 被清除", "llm_key" not in sess)
+    ai.post("/settings", data={"clear_key": "1"})
+    r = ai.post("/ask", data={"edited_sql": sql})
+    check("清除 key 后查询重定向设置页", r.status_code == 302
+          and r.headers["Location"].endswith("/settings"))
 
     print(f"\n结果：{passed}/{passed+failed} 通过")
     shutil.rmtree(TMP, ignore_errors=True)
