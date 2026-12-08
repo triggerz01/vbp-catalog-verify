@@ -4,10 +4,10 @@
 <h1>大模型 API 设置</h1>
 <p class="page-sub">用于「智能查询」的 Text2SQL。通过本页输入的 API key 暂存在本机服务进程内，服务重启后清除；浏览器 Cookie 仅保存访问该 key 的随机会话标识，不保存 key 本身。</p>
 <div class="panel" style="max-width:560px">
-  <form method="post">
-    <p>接口地址（base_url）：<input name="llm_base_url" value="{{ base_url }}" size="42"></p>
-    <p>模型（model）：<input name="llm_model" value="{{ model }}"></p>
-    <p>API key：<input type="password" name="llm_key" placeholder="{{ '留空则保留已配置的 key' if has_key else '输入 API key' }}" size="42" autocomplete="off"></p>
+  <form method="post" autocomplete="off">
+    <p>接口地址（base_url）：<input name="llm_base_url" value="{{ base_url }}" size="42" autocomplete="off"></p>
+    <p>模型（model）：<input name="llm_model" value="{{ model }}" autocomplete="off"></p>
+    <p>API key：<input type="password" name="llm_key" placeholder="{{ '留空则保留已配置的 key' if has_key else '输入 API key' }}" size="42" autocomplete="new-password"></p>
     <p class="muted">当前状态：{{ '已配置 key' if has_key else '未配置 key' }}。留空保存会保留已配置的 key。</p>
     <p><label><input type="checkbox" name="clear_key" value="1"> 清除当前会话的 API key（优先于上方输入）</label></p>
     <p><button class="btn">保存并去智能查询</button></p>
