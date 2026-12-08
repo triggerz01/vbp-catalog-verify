@@ -14,13 +14,15 @@
   <select name="province"><option value="">供应省份</option>
     {% for p in provinces %}<option value="{{p.province}}" {{ 'selected' if request.args.get('province')==p.province }}>{{p.province}}</option>{% endfor %}
   </select>
-  <input name="pmin" value="{{ request.args.get('pmin','') }}" placeholder="价格≥" size="6">
-  <input name="pmax" value="{{ request.args.get('pmax','') }}" placeholder="价格≤" size="6">
+  <input name="pmin" type="number" min="0" step="0.01" value="{{ request.args.get('pmin','') }}" placeholder="价格≥" aria-label="最低价格">
+  <input name="pmax" type="number" min="0" step="0.01" value="{{ request.args.get('pmax','') }}" placeholder="价格≤" aria-label="最高价格">
   <button class="btn sm">检索</button>
 </form>
-<p class="muted">共 {{ rows|length }} 条（最多显示 300）</p>
+{% if error %}<div class="flash err" role="alert">{{ error }}</div>{% endif %}
+<p class="muted">共 {{ total }} 条 · 第 {{ page }}/{{ page_count }} 页（每页 25 条）</p>
+{% if rows %}
 <table>
-  <tr><th>序号</th><th>药品名称</th><th>剂型</th><th>规格</th><th>企业</th><th>中选价</th><th>备注</th><th>状态</th><th></th></tr>
+  <tr><th>序号</th><th>药品名称</th><th>剂型</th><th>规格</th><th>企业</th><th>中选价</th><th>备注</th><th>状态</th><th>数据</th><th></th></tr>
   {% for s in rows %}
   <tr>
     <td>{{ s.seq_no }}</td>
@@ -28,8 +30,17 @@
     <td>{{ s.dosage_form }}</td><td class="muted">{{ s.specification }}</td>
     <td>{{ s.mfr_name }}</td><td>{{ s.price }}</td><td>{{ s.remark }}</td>
     <td><span class="tag {{ 'bad' if s.status=='失效' else 'okk' }}">{{ s.status }}</span></td>
+    <td><span class="tag {{ 'real' if s.data_kind=='真实' else 'mock' }}">{{ s.data_kind }}</span></td>
     <td><a class="link" href="{{ url_for('selected_detail',sid=s.selected_id) }}">详情</a></td>
   </tr>
   {% endfor %}
 </table>
+{% elif not error %}<div class="panel"><p>没有匹配的中选记录。可放宽筛选条件后重试。</p><a class="link" href="{{ url_for('selected') }}">清除筛选</a></div>{% endif %}
+{% if page_count > 1 %}
+<nav class="pagination" aria-label="中选记录分页">
+  {% if prev_url %}<a class="btn ghost sm" href="{{ prev_url }}">← 上一页</a>{% endif %}
+  <span>第 {{ page }} / {{ page_count }} 页</span>
+  {% if next_url %}<a class="btn ghost sm" href="{{ next_url }}">下一页 →</a>{% endif %}
+</nav>
+{% endif %}
 {% endblock %}

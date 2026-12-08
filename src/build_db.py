@@ -57,9 +57,10 @@ def main():
     ]
     ann_ids = {}
     for i, (title, pub, date, url, typ) in enumerate(announcements, start=1):
+        # 原文未提供可核验的公告文号时保持 NULL；announcement_id 才是本库内部编号。
         cur.execute("INSERT INTO announcement(announcement_id,notice_no,title,publisher,pub_date,url,ann_type,data_kind)"
-                    " VALUES(?,?,?,?,?,?,?,'真实')",
-                    (i, f"ANN-{i:03d}", title, pub, date, url, typ))
+                    " VALUES(?,NULL,?,?,?,?,?,'真实')",
+                    (i, title, pub, date, url, typ))
         ann_ids[typ if typ not in ann_ids else f"{typ}-{i}"] = i
     ANN_SUPPLY, ANN_EXEC, ANN_ZH, ANN_HB, ANN_CATALOG = 1, 2, 3, 4, 5
 
@@ -138,10 +139,10 @@ def main():
 
     # ---- 违规记录（真实公告） ----
     cur.execute("INSERT INTO violation(violation_id,notice_no,manufacturer,product_name,viol_type,decision_date,action,source_announcement_id,data_kind)"
-                " VALUES(1,'ANN-003','珠海和凡医药股份有限公司','吡拉西坦注射液','取消资格','2024-11-29',"
+                " VALUES(1,NULL,'珠海和凡医药股份有限公司','吡拉西坦注射液','取消资格','2024-11-29',"
                 "'取消第九批集采中选资格，列入违规名单',?,'真实')", (ANN_ZH,))
     cur.execute("INSERT INTO violation(violation_id,notice_no,manufacturer,product_name,viol_type,decision_date,action,source_announcement_id,data_kind)"
-                " VALUES(2,'ANN-004','华北制药股份有限公司','布洛芬缓释胶囊','断供','2021-08',"
+                " VALUES(2,NULL,'华北制药股份有限公司','布洛芬缓释胶囊','断供','2021-08',"
                 "'第三批集采布洛芬缓释胶囊在山东断供，列入违规名单并限制参与后续集采',?,'真实')", (ANN_HB,))
 
     # ---- 用户账号（模拟演示） ----
@@ -166,7 +167,7 @@ def main():
     print("\n== 核验1：已取消资格/断供但中选记录仍有效（v_violation_conflict） ==")
     for row in cur.execute("SELECT manufacturer,product_name,viol_type,batch_no,seq_no,price,selected_status FROM v_violation_conflict"):
         print("  ", row)
-    print("\n== 核验2：本库未匹配到标注在产的批文记录（当前状态待核实） ==")
+    print("\n== 核验2：本库未收录历史真实批文证据（不等于无批文） ==")
     for row in cur.execute("SELECT catalog_no,product_name,category FROM v_catalog_no_approval"):
         print("  ", row)
     print("\n== 统计抽样：第九批各企业平均中选价 TOP5 ==")

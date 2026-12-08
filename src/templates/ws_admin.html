@@ -9,10 +9,10 @@
   <h2>主操作 · 数据管理</h2>
   <p>
     <a class="btn sm" href="{{ url_for('admin_selected_new') }}">+ 新增中选记录</a>
-    <a class="btn ghost sm" href="{{ url_for('selected') }}">检索并编辑 / 删除</a>
+    <a class="btn ghost sm" href="{{ url_for('selected') }}">检索记录</a>
     <a class="btn ghost sm" href="{{ url_for('verify') }}">查看核验中心</a>
   </p>
-  <p class="muted">写操作均在事务中执行，受 CHECK（价格&gt;0）/ UNIQUE / 外键约束保护；标记失效会联动核验视图。</p>
+  <p class="muted">模拟记录可编辑或删除；真实清单保留原文，只允许记录处置状态。写操作受数据库约束和 CSRF 校验保护。</p>
 </div>
 
 <div class="warnbox">
@@ -28,6 +28,7 @@
             <a class="link" href="{{ url_for('selected_detail',sid=c.selected_id) }}">详情</a>
             <form method="post" action="{{ url_for('admin_selected_invalidate',sid=c.selected_id) }}" style="display:inline"
                   onsubmit="return confirm('将 {{ c.product_name }}（第{{ c.seq_no }}条）标记为失效？核验矛盾随之消除。')">
+              <input type="hidden" name="csrf_token" value="{{ admin_csrf_token() }}">
               <button class="btn red sm">标记失效</button>
             </form>
           </td></tr>
@@ -41,7 +42,7 @@
   <ul class="clean">
     <li>本库目录样本未匹配到的集采品种（{{ not_in_catalog|length }} 个，待复核）：
       {% for d in not_in_catalog %}<span class="tag mock">{{ d.generic_name }}</span> {% endfor %}</li>
-    <li>目录条目未匹配到标注在产的批文记录：{{ stats.no_approval }} 个（见核验中心板块②；当前状态待核实）。</li>
+    <li>本库目录样本未收录历史真实批文证据：{{ stats.no_approval }} 个（见核验中心板块②；有历史证据也需核实当前状态）。</li>
     <li>中选记录真实性：{% for d in mock_stat %}{{ d.data_kind }} {{ d.n }} 条{{ '；' if not loop.last }}{% endfor %}。</li>
     <li>批文记录：{% for k in drug_kinds %}{{ k.data_kind }} {{ k.n }} 条{{ '；' if not loop.last }}{% else %}暂无数据{% endfor %}。历史批文的当前状态待核实。</li>
     <li>供应省份记录：{% for k in province_kinds %}{{ k.data_kind }} {{ k.n }} 条{{ '；' if not loop.last }}{% else %}暂无数据{% endfor %}。真实与模拟按条目标注。</li>

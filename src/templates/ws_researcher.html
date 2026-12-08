@@ -11,9 +11,9 @@
     <thead><tr><th>核验</th><th>口径（对应 SQL / 视图）</th><th>矛盾数</th><th>入口</th></tr></thead>
     <tbody>
       <tr><td>① 违规 vs 中选</td><td class="muted">v_violation_conflict：企业名+药品名弱关联，中选仍有效</td><td><span class="tag {{ 'bad' if stats.conflict else 'okk' }}">{{ stats.conflict }}</span></td><td><a class="link" href="{{ url_for('verify') }}">查看 →</a></td></tr>
-      <tr><td>② 目录 vs 批文</td><td class="muted">目录样本未匹配到本库标注在产的批文记录，当前状态待核实</td><td><span class="tag {{ 'bad' if stats.no_approval else 'okk' }}">{{ stats.no_approval }}</span></td><td><a class="link" href="{{ url_for('verify') }}">查看 →</a></td></tr>
+      <tr><td>② 目录 vs 批文</td><td class="muted">本库目录样本中无历史真实批文证据；有历史证据也需核实当前状态</td><td><span class="tag {{ 'bad' if stats.no_approval else 'okk' }}">{{ stats.no_approval }}</span></td><td><a class="link" href="{{ url_for('verify') }}">查看 →</a></td></tr>
       <tr><td>③ 集采 vs 目录</td><td class="muted">中选记录关联品种在目录样本中找空并去重</td><td><span class="tag {{ 'bad' if not_in_catalog else 'okk' }}">{{ not_in_catalog|length }}</span></td><td><a class="link" href="{{ url_for('verify') }}">查看 →</a></td></tr>
-      <tr><td>④ 同品种价格差</td><td class="muted">GROUP BY product_name，MAX−MIN &gt; 1 元</td><td><span class="tag">{{ price_gap|length }}</span></td><td><a class="link" href="{{ url_for('verify') }}">查看 →</a></td></tr>
+      <tr><td>④ 同品规价格差</td><td class="muted">同批次、同药名、剂型、规格、包装，跨企业价差 &gt; 1 元</td><td><span class="tag">{{ price_gap|length }}</span></td><td><a class="link" href="{{ url_for('verify') }}">查看 →</a></td></tr>
     </tbody>
   </table>
   <p><a class="btn sm" href="{{ url_for('stats') }}">进入统计分析</a> <a class="btn ghost sm" href="{{ url_for('announcements') }}">公告来源追溯</a></p>

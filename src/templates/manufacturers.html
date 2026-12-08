@@ -3,7 +3,16 @@
 <div class="crumb"><a href="{{ url_for('index') }}">工作台</a> / 数据查询 / 企业</div>
 <h1>生产企业</h1>
 <p class="page-sub">按中选记录数排序，含平均中选价；点「详情」查看该企业的全部中选记录与违规记录。</p>
-<p class="muted">共 {{ rows|length }} 家 · 按中选记录数排序（LEFT JOIN + GROUP BY）</p>
+<form class="search" method="get">
+  <input name="q" value="{{ request.args.get('q','') }}" placeholder="搜索企业名称" aria-label="搜索企业名称">
+  <select name="scope" aria-label="企业范围">
+    <option value="selected" {{ 'selected' if scope=='selected' }}>有中选记录</option>
+    <option value="all" {{ 'selected' if scope=='all' }}>全部企业</option>
+  </select>
+  <button class="btn sm">检索</button>
+</form>
+<p class="muted">共 {{ total }} 家 · 第 {{ page }}/{{ page_count }} 页（每页 25 家）</p>
+{% if rows %}
 <table>
   <tr><th>企业名称</th><th>类型</th><th>中选/备供记录数</th><th>平均中选价</th><th>数据</th><th></th></tr>
   {% for m in rows %}
@@ -15,4 +24,12 @@
   </tr>
   {% endfor %}
 </table>
+{% else %}<div class="panel"><p>没有匹配的企业。可切换到「全部企业」或修改搜索词。</p><a class="link" href="{{ url_for('manufacturers') }}">清除筛选</a></div>{% endif %}
+{% if page_count > 1 %}
+<nav class="pagination" aria-label="企业分页">
+  {% if prev_url %}<a class="btn ghost sm" href="{{ prev_url }}">← 上一页</a>{% endif %}
+  <span>第 {{ page }} / {{ page_count }} 页</span>
+  {% if next_url %}<a class="btn ghost sm" href="{{ next_url }}">下一页 →</a>{% endif %}
+</nav>
+{% endif %}
 {% endblock %}

@@ -2,7 +2,7 @@
 {% block body %}
 <div class="crumb"><a href="{{ url_for('index') }}">工作台</a> / 智能查询</div>
 <h1>智能查询（自然语言 → SQL）</h1>
-<p class="page-sub">用大白话查数据库。生成的 SQL 公开可核对、可编辑；仅只读 SELECT，按你的角色收窄可查询范围。<a class="link" href="{{ url_for('settings') }}">API 设置</a></p>
+<p class="page-sub">用大白话生成 SQL，或直接输入 SQL 查询。生成语句可核对、可编辑；只读查询按角色限制可访问的数据。自然语言生成需要 API key，手动 SQL 无需配置。<a class="link" href="{{ url_for('settings') }}">API 设置</a></p>
 
 <div class="panel">
   <form method="post">
@@ -11,6 +11,14 @@
       <a class="btn ghost" href="{{ url_for('settings') }}">API 设置</a></p>
   </form>
 </div>
+
+<details class="panel">
+  <summary>手动输入 SQL（无需 API key）</summary>
+  <form method="post" style="margin-top:14px">
+    <textarea name="edited_sql" rows="4" style="width:100%;font-family:monospace;font-size:14px" placeholder="SELECT product_name, price FROM selected_item LIMIT 20">{{ sql if not question else '' }}</textarea>
+    <p style="margin-top:10px"><button class="btn teal">执行只读查询</button></p>
+  </form>
+</details>
 
 {% if sql %}
 <div class="panel">
@@ -27,13 +35,15 @@
 
 {% if rows is not none %}
 <div class="panel">
-  <h2>查询结果（{{ rows|length }} 行{% if elapsed %} · {{ elapsed }}s{% endif %}）</h2>
+  <h2>查询结果（{{ rows|length }} 行{% if truncated %} · 最多显示 200 行，结果已截取{% endif %}{% if elapsed is not none %} · {{ elapsed }}s{% endif %}）</h2>
+  {% if rows %}
   <table>
     <thead><tr>{% for c in cols %}<th>{{ c }}</th>{% endfor %}</tr></thead>
     <tbody>
       {% for r in rows %}<tr>{% for c in cols %}<td>{{ r[c] }}</td>{% endfor %}</tr>{% endfor %}
     </tbody>
   </table>
+  {% else %}<p class="muted">查询成功，没有匹配的记录。</p>{% endif %}
 </div>
 {% endif %}
 

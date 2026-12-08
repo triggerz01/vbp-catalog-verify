@@ -171,13 +171,22 @@ JOIN selected_item s ON s.manufacturer_id = m.manufacturer_id
 JOIN vbp_batch b ON b.batch_id = s.batch_id
 WHERE s.status = '有效';
 
--- ---------- 核验视图 3：目录内但批文库无有效批文（左外连接找空，按归一化核心名匹配） ----------
+-- ---------- 核验视图 3：目录条目的历史真实批文证据 ----------
+-- 历史批准文号不证明当前仍在产；没有匹配也只表示本库样本缺证据。
+CREATE VIEW v_catalog_approval_status AS
+SELECT e.*, CASE WHEN e.historical_approval_count > 0
+  THEN '有历史批文证据，现行状态待核实' ELSE '本库未收录历史批文证据' END AS evidence_note
+FROM (
+  SELECT c.entry_id, c.catalog_no, c.product_name, c.category, c.section,
+         (SELECT COUNT(*) FROM drug d
+          WHERE d.data_kind = '真实'
+            AND (c.norm_name LIKE '%' || d.core_name || '%'
+                 OR d.core_name LIKE '%' || c.norm_name || '%')) AS historical_approval_count
+  FROM catalog_entry c
+) e;
+
+-- ---------- 核验视图 4：本库目录样本中无历史真实批文证据的条目 ----------
 CREATE VIEW v_catalog_no_approval AS
-SELECT c.entry_id, c.catalog_no, c.product_name, c.category, c.section
-FROM catalog_entry c
-WHERE NOT EXISTS (
-  SELECT 1 FROM drug d
-  WHERE d.status = '在产'
-    AND (c.norm_name LIKE '%' || d.core_name || '%'
-         OR d.core_name LIKE '%' || c.norm_name || '%')
-);
+SELECT entry_id, catalog_no, product_name, category, section
+FROM v_catalog_approval_status
+WHERE historical_approval_count = 0;

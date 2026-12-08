@@ -1,15 +1,17 @@
 # -*- coding: utf-8 -*-
-"""Text2SQL：调用大模型（OpenAI 兼容接口）生成 SQL + 安全校验。
+"""Text2SQL：调用大模型（OpenAI 兼容接口）生成 SQL + 安全执行。
 
 原则：
-- 只读 SELECT，白名单表，角色收窄，强制 LIMIT；
+- 只读 SELECT，SQLite 授权器按角色限制数据源，并在执行时限制资源与结果行数；
 - API key 由设置页写入进程内存储或从环境变量读取，Cookie 仅保存随机标识。
 """
 import json
 import os
 import re
 import secrets
+import sqlite3
 import threading
+import time
 import urllib.request
 
 # 默认服务商（DeepSeek，OpenAI 兼容），设置页可改
@@ -53,7 +55,10 @@ PUBLIC_TABLES = {
     "approval_evidence", "national_price", "regional_price",
     "province_award", "national_supply_pack",
 }
-VERIFY_VIEWS = {"v_selected_full", "v_violation_conflict", "v_catalog_no_approval"}
+VERIFY_VIEWS = {
+    "v_selected_full", "v_violation_conflict", "v_catalog_no_approval",
+    "v_catalog_approval_status",
+}
 FORBIDDEN = {"user_account"}
 
 SCHEMA_DOC = """
@@ -71,14 +76,37 @@ regional_price(区域价格原表): regional_price_id, batch_no, region, product
 province_award(省份中选原表): province_award_id, batch_no, province, role, local_seq, product_name, dosage_form, specification_or_pack, unit, enterprise, price(原文), price_cents(分), source, locator, check_status, data_kind
 national_supply_pack(全国供应包装原表): national_supply_pack_id, batch_no, group_no, product_name, dosage_form, specification_or_pack, packaging_description, unit, enterprise, price(原文), price_cents(分), source, locator, data_kind
 上述四种公告明细保留各自原表口径，不与天津供应清单 selected_item 建推断关系；金额比较优先使用 price_cents。
-视图 v_selected_full(中选全字段含企业批文公告), v_violation_conflict(已取消资格但中选仍有效), v_catalog_no_approval(本库目录样本未匹配到标注在产的批文记录，历史数据不能证明当前批准状态)
+鉴权视图 v_selected_full(中选全字段含企业批文公告), v_violation_conflict(已取消资格但中选仍有效), v_catalog_approval_status(目录条目的历史真实批文匹配数 historical_approval_count 和证据说明 evidence_note，现行状态待核实), v_catalog_no_approval(仅列出本库未匹配到历史真实批文证据的目录条目)。公众不能查询这些视图。
 drug.status 是收录时的数据集标注或演示值，不代表当前监管状态；supply_province 仅为已收录省份样本。涉及真实性时按 data_kind 区分。
 """
 
-BAD_WORDS = re.compile(
-    r"\b(insert|update|delete|drop|alter|create|replace|truncate|attach|detach|pragma|grant|revoke)\b",
-    re.I,
-)
+_DENIED_KEYWORDS = {
+    "insert", "update", "delete", "drop", "alter", "create",
+    "truncate", "attach", "detach", "pragma", "grant", "revoke",
+    "vacuum", "analyze", "reindex", "begin", "commit", "rollback",
+    "savepoint", "release", "explain",
+}
+# Only known, side-effect-free SQLite functions are available to generated SQL.
+# Custom functions registered on the connection must never run through this path.
+_SAFE_FUNCTIONS = {
+    "abs", "avg", "char", "coalesce", "count", "date", "datetime",
+    "format", "glob", "group_concat", "hex", "ifnull", "instr",
+    "json", "json_array", "json_array_length", "json_extract", "json_object",
+    "json_quote", "json_type", "julianday", "length", "like", "likelihood",
+    "likely", "lower", "ltrim", "max", "min", "nullif", "printf",
+    "random", "replace", "round", "rtrim", "sign", "strftime",
+    "string_agg", "substr", "substring", "sum", "time", "total", "trim",
+    "typeof", "unicode", "unixepoch", "unlikely", "upper",
+}
+_SAFE_COLLATIONS = {"binary", "nocase", "rtrim"}
+
+
+class UnsafeQueryError(ValueError):
+    """The SQL is not a permitted read-only query for this role."""
+
+
+class QueryLimitError(TimeoutError):
+    """SQLite stopped a query because it exceeded the execution budget."""
 
 
 def get_config(session):
@@ -126,31 +154,177 @@ def clean_sql(text):
     return t
 
 
+def _sql_tokens(sql):
+    """Tokenize only enough SQL to distinguish syntax from strings and comments.
+
+    This is an early error check, not a SQL parser. SQLite's authorizer below is
+    the final authority on which database objects and functions may be used.
+    """
+    tokens = []
+    i = 0
+    while i < len(sql):
+        ch = sql[i]
+        if ch.isspace():
+            i += 1
+        elif sql.startswith("--", i):
+            end = sql.find("\n", i + 2)
+            i = len(sql) if end < 0 else end + 1
+        elif sql.startswith("/*", i):
+            end = sql.find("*/", i + 2)
+            if end < 0:
+                raise ValueError("SQL 注释没有结束")
+            i = end + 2
+        elif ch == "'":
+            i += 1
+            while i < len(sql):
+                if sql[i] == "'":
+                    if i + 1 < len(sql) and sql[i + 1] == "'":
+                        i += 2
+                    else:
+                        i += 1
+                        break
+                else:
+                    i += 1
+            else:
+                raise ValueError("SQL 字符串没有结束")
+        elif ch in ('"', "`", "["):
+            closing = "]" if ch == "[" else ch
+            i += 1
+            start = i
+            value = ""
+            while i < len(sql):
+                if sql[i] == closing:
+                    value += sql[start:i]
+                    if ch != "[" and i + 1 < len(sql) and sql[i + 1] == closing:
+                        value += closing
+                        i += 2
+                        start = i
+                    else:
+                        i += 1
+                        break
+                else:
+                    i += 1
+            else:
+                raise ValueError("SQL 标识符没有结束")
+            tokens.append(("identifier", value.lower()))
+        elif ch.isalnum() or ch == "_":
+            start = i
+            i += 1
+            while i < len(sql) and (sql[i].isalnum() or sql[i] == "_"):
+                i += 1
+            tokens.append(("word", sql[start:i].lower()))
+        else:
+            tokens.append(("symbol", ch))
+            i += 1
+    return tokens
+
+
+def _capped_sql(sql, limit):
+    # Newline ends a trailing -- comment before the outer cap.
+    return f"SELECT * FROM (\n{sql.strip()}\n) AS __ai_result LIMIT {limit}"
+
+
 def validate_sql(sql, role):
-    """返回 (ok, message)。role 为空表示公众（未登录）。"""
-    if not sql:
+    """Return (allowed, capped SQL or reason). This check is not authorization."""
+    if not isinstance(sql, str) or not sql.strip():
         return False, "未生成 SQL"
-    if not re.match(r"^\s*(select|with)\b", sql, re.I):
+    if "\x00" in sql or len(sql.encode("utf-8")) > 20_000:
+        return False, "SQL 过长或含有非法字符"
+    try:
+        tokens = _sql_tokens(sql)
+    except ValueError as exc:
+        return False, str(exc)
+    if not tokens or tokens[0] not in (("word", "select"), ("word", "with")):
         return False, "只允许 SELECT 查询"
-    if BAD_WORDS.search(sql):
-        return False, "检测到写操作或危险关键字，已拦截"
-    if ";" in sql:
+    if ("symbol", ";") in tokens:
         return False, "不允许多条语句"
-    low = sql.lower()
-    for bad in FORBIDDEN:
-        if bad in low:
-            return False, f"禁止访问敏感表 {bad}"
-    # 表名白名单校验（from / join 后的标识符）
-    tables = set(re.findall(r"(?:from|join)\s+([a-zA-Z_][a-zA-Z0-9_]*)", low))
-    allowed = PUBLIC_TABLES | (VERIFY_VIEWS if role else set())
-    for t in tables:
-        if t not in allowed:
-            return False, f"表 {t} 不在当前角色可查询范围内"
-    # 强制 LIMIT
-    if "limit" not in low:
-        sql = sql + " LIMIT 200"
-    else:
-        m = re.search(r"limit\s+(\d+)", low)
-        if m and int(m.group(1)) > 200:
-            return False, "结果行数超过上限"
-    return True, sql
+    words = {value for kind, value in tokens if kind in ("word", "identifier")}
+    if words & _DENIED_KEYWORDS:
+        return False, "检测到写操作或危险关键字，已拦截"
+    if words & FORBIDDEN:
+        return False, "禁止访问敏感表 user_account"
+    if any(word.startswith(("sqlite_", "pragma_")) for word in words):
+        return False, "禁止访问 SQLite 系统对象"
+    for index, token in enumerate(tokens):
+        if token == ("word", "collate") and (
+            index + 1 == len(tokens)
+            or tokens[index + 1][1] not in _SAFE_COLLATIONS
+        ):
+            return False, "只允许 SQLite 内置排序规则"
+    if role not in ("admin", "hospital", "pharma", "researcher"):
+        forbidden_view = words & VERIFY_VIEWS
+        if forbidden_view:
+            return False, f"表 {sorted(forbidden_view)[0]} 不在当前角色可查询范围内"
+    return True, _capped_sql(sql, 200)
+
+
+def execute_safe_query(conn, sql, role, *, max_rows=200,
+                       max_vm_steps=5_000_000, timeout_seconds=2.0,
+                       max_cell_bytes=65_536):
+    """Execute read-only SQL; return (rows, columns, executed_sql, truncated).
+
+    Use a connection without concurrent users (such as Flask's request-local
+    connection). Its authorizer, progress handler, query_only setting and
+    length limit are restored on exit. The SQL fetches one extra row solely
+    to tell whether the displayed result was truncated.
+    """
+    if not 1 <= max_rows <= 200 or max_vm_steps < 1 or timeout_seconds <= 0 or max_cell_bytes < 1:
+        raise ValueError("查询资源限制参数无效")
+    ok, reason_or_sql = validate_sql(sql, role)
+    if not ok:
+        raise UnsafeQueryError(reason_or_sql)
+    executed_sql = _capped_sql(sql, max_rows + 1)
+
+    allowed = PUBLIC_TABLES | (VERIFY_VIEWS if role in (
+        "admin", "hospital", "pharma", "researcher") else set())
+    denied = [False]
+    limited = [False]
+    steps = [0]
+    deadline = time.monotonic() + timeout_seconds
+    progress_interval = min(1000, max_vm_steps)
+
+    def authorize(action, arg1, arg2, db_name, trigger_or_view):
+        if action in (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_RECURSIVE):
+            return sqlite3.SQLITE_OK
+        if action == sqlite3.SQLITE_READ:
+            # SQLite reports CTE reads and some rowid-only scans as synthetic
+            # empty-column reads with no database. Real tables carry a db name.
+            if db_name is None and arg2 == "":
+                return sqlite3.SQLITE_OK
+            if db_name == "main" and (arg1 or "").lower() in allowed:
+                return sqlite3.SQLITE_OK
+        elif action == sqlite3.SQLITE_FUNCTION:
+            if (arg2 or arg1 or "").lower() in _SAFE_FUNCTIONS:
+                return sqlite3.SQLITE_OK
+        denied[0] = True
+        return sqlite3.SQLITE_DENY
+
+    def check_budget():
+        steps[0] += progress_interval
+        if steps[0] >= max_vm_steps or time.monotonic() >= deadline:
+            limited[0] = True
+            return 1
+        return 0
+
+    old_query_only = conn.execute("PRAGMA query_only").fetchone()[0]
+    old_length_limit = conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, max_cell_bytes)
+    try:
+        conn.execute("PRAGMA query_only=ON")
+        conn.set_progress_handler(check_budget, progress_interval)
+        conn.set_authorizer(authorize)
+        try:
+            cur = conn.execute(executed_sql)
+            columns = [col[0] for col in cur.description]
+            fetched = cur.fetchmany(max_rows + 1)
+            return fetched[:max_rows], columns, executed_sql, len(fetched) > max_rows
+        except sqlite3.Error as exc:
+            if limited[0]:
+                raise QueryLimitError("查询超出时间或计算量限制") from exc
+            if denied[0]:
+                raise UnsafeQueryError("当前角色无权访问该表或函数") from exc
+            raise
+    finally:
+        conn.set_authorizer(None)
+        conn.set_progress_handler(None, 0)
+        conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, old_length_limit)
+        conn.execute(f"PRAGMA query_only={int(old_query_only)}")

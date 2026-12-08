@@ -8,7 +8,9 @@
     <span class="logo">药</span>
     <span>药品集采核验<small>集采 × 医保目录 × 批文 × 违规</small></span>
   </a>
-  <nav class="mainnav">
+  <details class="nav-shell" open>
+  <summary class="nav-toggle">☰ 菜单</summary>
+  <nav class="mainnav" aria-label="站点导航">
     {% if me %}<a href="{{ url_for('workspace') }}" class="{{ 'active' if request.endpoint=='workspace' }}">我的工作台</a>{% endif %}
     <a href="{{ url_for('selected') }}" class="{{ 'active' if request.endpoint=='selected' }}">中选记录</a>
     <a href="{{ url_for('catalog') }}" class="{{ 'active' if request.endpoint=='catalog' }}">医保目录</a>
@@ -20,20 +22,56 @@
     {% endif %}
     <a href="{{ url_for('ask') }}" class="{{ 'active' if request.endpoint=='ask' }}">智能查询</a>
     <a href="{{ url_for('announcements') }}" class="{{ 'active' if request.endpoint=='announcements' }}">公告</a>
+    {% if me and me.role=='admin' %}<a class="mobile-only-link" href="{{ url_for('admin_selected_new') }}">+ 新增中选</a>{% endif %}
+    {% if me %}<a class="mobile-only-link" href="{{ url_for('logout') }}">退出登录</a>{% endif %}
   </nav>
+  </details>
   <div class="topbar-right">
     {% if me %}
-      <span class="chip-user"><span class="avatar">{{ me.display_name[0] }}</span>{{ me.display_name }} · {{ ROLES[me.role] }}</span>
-      {% if me.role=='admin' %}<a class="btn sm" href="{{ url_for('admin_selected_new') }}">+ 新增中选</a>{% endif %}
-      <a class="btn ghost sm" href="{{ url_for('logout') }}">退出</a>
+      <span class="chip-user"><span class="avatar">{{ me.display_name[0] }}</span><span class="chip-user-name">{{ me.display_name }} · {{ ROLES[me.role] }}</span></span>
+      {% if me.role=='admin' %}<a class="btn sm admin-action" href="{{ url_for('admin_selected_new') }}">+ 新增中选</a>{% endif %}
+      <a class="btn ghost sm logout-action" href="{{ url_for('logout') }}">退出</a>
     {% else %}
       <a class="btn sm" href="{{ url_for('login') }}">登 录</a>
     {% endif %}
   </div>
 </div></div>
+<script>
+  (function () {
+    var navShell = document.querySelector('.nav-shell');
+    var narrowNav = window.matchMedia('(max-width:1320px)');
+    function syncNav() { navShell.open = !narrowNav.matches; }
+    syncNav();
+    narrowNav.addEventListener('change', syncNav);
+  })();
+</script>
 {% with msgs=get_flashed_messages(with_categories=true) %}
   {% for c,m in msgs %}<div class="flash {{ c }}">{{ m }}</div>{% endfor %}
 {% endwith %}
 <main>{% block body %}{% endblock %}</main>
 <footer>数据库系统概论课程大作业 · 数据包含公开公告、历史批文样本及标注的模拟数据 · Flask + SQLite · <a class="link" href="{{ url_for('index') }}">返回工作台</a></footer>
+<script>
+  document.querySelectorAll('main table').forEach(function (table) {
+    var scroller = document.createElement('div');
+    scroller.className = 'table-scroll';
+    scroller.tabIndex = 0;
+    scroller.setAttribute('role', 'region');
+    scroller.setAttribute('aria-label', '数据表格，可左右滚动查看完整列');
+    table.before(scroller);
+    scroller.appendChild(table);
+    var hint = document.createElement('p');
+    hint.className = 'table-scroll-hint';
+    hint.textContent = '← 左右滑动表格，查看完整列 →';
+    scroller.before(hint);
+  });
+  function updateTableScrollHints() {
+    document.querySelectorAll('.table-scroll').forEach(function (scroller) {
+      scroller.previousElementSibling.classList.toggle(
+        'is-visible', window.innerWidth <= 700 && scroller.scrollWidth > scroller.clientWidth + 1
+      );
+    });
+  }
+  updateTableScrollHints();
+  window.addEventListener('resize', updateTableScrollHints);
+</script>
 </body></html>

@@ -1,6 +1,7 @@
 {% extends "base.html" %}{% block t %}中选详情{% endblock %}
 {% block body %}
-<h1>{{ s.product_name }} <span class="tag {{ 'bad' if s.status=='失效' else 'okk' }}">{{ s.status }}</span></h1>
+<h1>{{ s.product_name }} <span class="tag {{ 'bad' if s.status=='失效' else 'okk' }}">{{ s.status }}</span>
+  <span class="tag {{ 'real' if approval.selected_data_kind=='真实' else 'mock' }}">清单记录·{{ approval.selected_data_kind }}</span></h1>
 <div class="panel">
   <dl class="kv">
     <dt>批次 / 序号</dt><dd>{{ s.batch_no }} · 第 {{ s.seq_no }} 条</dd>
@@ -11,7 +12,8 @@
       {% if approval and approval.data_kind %}<span class="tag {{ 'real' if approval.data_kind=='真实' else 'mock' }}">{{ approval.data_kind }}</span>{% endif %}
       {% if approval and approval.data_kind=='真实' %}<small class="muted">历史样本，当前批准状态需核实</small>
       {% elif approval and approval.data_kind=='模拟' %}<small class="muted">模拟占位，仅用于演示</small>{% endif %}</dd>
-    <dt>来源公告</dt><dd><a class="link" href="{{ s.source_url }}" target="_blank">{{ s.source_title }}</a></dd>
+    <dt>来源公告</dt><dd>{% if s.source_url %}<a class="link" href="{{ s.source_url }}" target="_blank">{{ s.source_title }}</a>
+      {% else %}<span class="muted">演示录入，无官方来源公告</span>{% endif %}</dd>
   </dl>
 </div>
 
@@ -19,11 +21,6 @@
 <div class="warnbox">
   <b>⚠ 该企业此药品存在违规记录（弱关联命中）：</b>
   {% for v in viols %}<div>{{ v.viol_type }} · {{ v.decision_date }} · {{ v.action }}</div>{% endfor %}
-  {% if me and me.role=='admin' and s.status=='有效' %}
-  <form method="post" action="{{ url_for('admin_selected_invalidate',sid=s.selected_id) }}" style="margin-top:8px">
-    <button class="btn red sm" onclick="return confirm('确认将该中选记录标记为失效？')">标记失效（消除核验矛盾）</button>
-  </form>
-  {% endif %}
 </div>
 {% endif %}
 
@@ -31,14 +28,15 @@
 <p>{% for p in provs %}<span class="tag {{ 'real' if p.data_kind=='真实' else 'mock' }}">{{ p.province }} · {{ p.data_kind }}</span> {% else %}<span class="muted">暂无供应省份记录</span>{% endfor %}</p>
 <p class="muted">省份样本可能不完整；正式采购请核对当地执行公告。</p>
 
-<h2>同品种价格对比（价格核验）</h2>
+<h2>同品规价格对比</h2>
+<p class="muted">只列同批次、同药名、剂型、规格、包装及相同数据性质的记录；不同规格不直接比价。</p>
 <table>
   <tr><th>序号</th><th>企业</th><th>价格</th><th>备注</th></tr>
   <tr style="background:#EEEDFE"><td>{{ s.seq_no }}</td><td>{{ s.manufacturer }}</td><td><b>{{ s.price }}</b></td><td>{{ s.remark }}（本条）</td></tr>
   {% for p in peers %}
   <tr><td><a class="link" href="{{ url_for('selected_detail',sid=p.selected_id) }}">{{ p.seq_no }}</a></td>
       <td>{{ p.mfr }}</td><td>{{ p.price }}</td><td>{{ p.remark }}</td></tr>
-  {% endfor %}
+  {% else %}<tr><td colspan="4" class="muted">暂无可直接比较的同品规记录。</td></tr>{% endfor %}
 </table>
 
 <h2>医保目录匹配（按核心名）</h2>
@@ -52,9 +50,15 @@
 
 {% if me and me.role=='admin' %}
 <p style="margin-top:16px">
+  {% if approval.selected_data_kind=='模拟' %}
   <a class="btn sm" href="{{ url_for('admin_selected_edit',sid=s.selected_id) }}">编辑</a>
   <form method="post" action="{{ url_for('admin_selected_delete',sid=s.selected_id) }}" style="display:inline"
-        onsubmit="return confirm('确认删除该中选记录？')"><button class="btn red sm">删除</button></form>
+        onsubmit="return confirm('确认删除该中选记录？')"><input type="hidden" name="csrf_token" value="{{ admin_csrf_token() }}"><button class="btn red sm">删除</button></form>
+  {% else %}<span class="muted">真实公告记录保留原文，不可直接编辑或删除。</span>{% endif %}
+  {% if s.status=='有效' %}
+  <form method="post" action="{{ url_for('admin_selected_invalidate',sid=s.selected_id) }}" style="display:inline"
+        onsubmit="return confirm('确认将该中选记录标记为失效？')"><input type="hidden" name="csrf_token" value="{{ admin_csrf_token() }}"><button class="btn red sm">标记失效</button></form>
+  {% endif %}
 </p>
 {% endif %}
 {% endblock %}

@@ -42,25 +42,26 @@
       {% for v in mfr_viols %}<p>该企业：<strong>{{ v.product_name }}</strong> · {{ v.viol_type }} · {{ v.decision_date }} · {{ v.action }}</p>{% endfor %}
     {% else %}<p>该企业当前无违规记录。</p>{% endif %}
   {% endif %}
-  <h2 style="font-size:15px">批文 / 目录核对（本库未匹配到标注在产的批文记录）</h2>
-  <p class="muted">历史批文样本不能证明当前批准状态；以下条目需进一步核实。</p>
+  <h2 style="font-size:15px">批文 / 目录核对（本库未收录历史真实批文证据）</h2>
+  <p class="muted">历史批文样本不能证明当前批准状态；本库无匹配只表示样本缺少证据。</p>
   <table>
     <thead><tr><th>目录编号</th><th>通用名</th><th>甲/乙</th><th>板块</th></tr></thead>
     <tbody>
     {% for c in no_approval_list %}
       <tr><td>{{ c.catalog_no }}</td><td>{{ c.product_name }}</td><td>{{ c.category }}</td><td>{{ c.section }}</td></tr>
-    {% else %}<tr><td colspan="4" class="muted">本库目录样本均匹配到标注在产的批文记录；当前状态仍需核实。</td></tr>{% endfor %}
+    {% else %}<tr><td colspan="4" class="muted">本库目录样本均匹配到历史真实批文记录；当前状态仍需核实。</td></tr>{% endfor %}
     </tbody>
   </table>
 </div>
 
-<h2>同品种竞争价格（价差 &gt; 1 元）</h2>
+<h2>同品规竞争价格（价差 &gt; 1 元）</h2>
+<p class="muted">仅比较同批次、同药名、剂型、规格和包装的真实记录。</p>
 <table>
-  <thead><tr><th>药品</th><th>记录数</th><th>最低价</th><th>最高价</th><th>价差</th></tr></thead>
+  <thead><tr><th>药品</th><th>规格</th><th>包装</th><th>企业数</th><th>最低价</th><th>最高价</th><th>价差</th></tr></thead>
   <tbody>
   {% for p in price_gap %}
-    <tr><td>{{ p.product_name }}</td><td>{{ p.n }}</td><td class="num">{{ p.pmin }}</td><td class="num">{{ p.pmax }}</td><td class="num"><b>{{ p.gap }}</b></td></tr>
-  {% endfor %}
+    <tr><td>{{ p.product_name }}</td><td>{{ p.specification }}</td><td>{{ p.pack_desc or ((p.pack_qty or '') ~ (p.pack_unit or '')) }}</td><td>{{ p.mfr_count }}</td><td class="num">{{ p.pmin }}</td><td class="num">{{ p.pmax }}</td><td class="num"><b>{{ p.gap }}</b></td></tr>
+  {% else %}<tr><td colspan="7" class="muted">当前样本没有价差超过 1 元的同品规跨企业记录。</td></tr>{% endfor %}
   </tbody>
 </table>
 

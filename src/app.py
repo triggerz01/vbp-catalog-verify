@@ -5,8 +5,13 @@
 """
 import hashlib
 import os
+import secrets
+import sqlite3
+import time
+from decimal import Decimal, InvalidOperation
 from functools import wraps
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from flask import (Flask, abort, flash, redirect, render_template, request,
                    session, url_for)
@@ -15,7 +20,7 @@ from db import query, query_one, get_db, close_db
 import llm as llmmod
 
 app = Flask(__name__)
-app.secret_key = os.environ.get("SECRET_KEY", "med-stat-demo-key")
+app.secret_key = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
 app.teardown_appcontext(close_db)
 
 ROLES = {"admin": "管理员", "hospital": "医院采购", "pharma": "药企合规",
@@ -38,6 +43,28 @@ def unmatched_selected_catalog():
         "JOIN drug d ON d.drug_id=s.drug_id WHERE NOT EXISTS("
         " SELECT 1 FROM catalog_entry c WHERE c.norm_name LIKE '%'||d.core_name||'%'"
         " OR d.core_name LIKE '%'||c.norm_name||'%')")
+
+
+def comparable_price_gaps(limit=20):
+    """只比较同批次、同品规、同包装的真实清单价格。"""
+    return query(
+        "SELECT s.product_name,s.dosage_form,s.specification,s.pack_desc,s.pack_qty,s.pack_unit,"
+        " COUNT(*) n,COUNT(DISTINCT s.manufacturer_id) mfr_count,"
+        " ROUND(MIN(s.price),2) pmin,ROUND(MAX(s.price),2) pmax,"
+        " ROUND(MAX(s.price)-MIN(s.price),2) gap"
+        " FROM selected_item s WHERE s.data_kind='真实' AND s.manufacturer_id IS NOT NULL"
+        " GROUP BY s.batch_id,s.product_name,s.dosage_form,s.specification,"
+        " s.pack_desc,s.pack_qty,s.pack_unit"
+        " HAVING COUNT(DISTINCT s.manufacturer_id)>1 AND MAX(s.price)-MIN(s.price)>1"
+        " ORDER BY gap DESC LIMIT ?", (limit,))
+
+
+def pagination_links(endpoint, page, page_count):
+    args = request.args.to_dict(flat=True)
+    args.pop("page", None)
+    prev_url = url_for(endpoint, **args, page=page - 1) if page > 1 else None
+    next_url = url_for(endpoint, **args, page=page + 1) if page < page_count else None
+    return prev_url, next_url
 
 
 # ---------- 登录与角色 ----------
@@ -89,7 +116,13 @@ def login():
         if u and verify_pw(request.form["password"], u["password_hash"]):
             session["uid"] = u["user_id"]
             flash(f"已登录：{u['display_name']}（{ROLES[u['role']]}）", "ok")
-            return redirect(request.args.get("next") or url_for("workspace"))
+            destination = request.args.get("next", "")
+            parsed = urlsplit(destination)
+            if not (destination.startswith("/") and not destination.startswith("//")
+                    and not parsed.scheme and not parsed.netloc and "\\" not in destination
+                    and all(ord(ch) >= 32 for ch in destination)):
+                destination = url_for("workspace")
+            return redirect(destination)
         flash("账号或口令不正确", "err")
     accounts = query("SELECT username,display_name,role FROM user_account ORDER BY user_id")
     return render_template("login.html", accounts=accounts)
@@ -136,10 +169,7 @@ def workspace():
     }
     conflicts = query("SELECT * FROM v_violation_conflict")
     not_in_catalog = unmatched_selected_catalog()
-    price_gap = query(
-        "SELECT product_name, COUNT(*) n, ROUND(MIN(price),2) pmin, ROUND(MAX(price),2) pmax,"
-        " ROUND(MAX(price)-MIN(price),2) gap FROM selected_item"
-        " GROUP BY product_name HAVING n>1 AND gap>1 ORDER BY gap DESC LIMIT 10")
+    price_gap = comparable_price_gaps(10)
     ctx = {"u": u, "stats": stats, "conflicts": conflicts,
            "not_in_catalog": not_in_catalog, "price_gap": price_gap}
 
@@ -154,7 +184,8 @@ def workspace():
 
     if role == "pharma":
         mid = request.args.get("mid", type=int)
-        ctx["mfrs"] = query("SELECT manufacturer_id,name FROM manufacturer ORDER BY name")
+        ctx["mfrs"] = query("SELECT manufacturer_id,name FROM manufacturer m WHERE EXISTS("
+                            "SELECT 1 FROM selected_item s WHERE s.manufacturer_id=m.manufacturer_id) ORDER BY name")
         ctx["mid"] = mid
         if mid:
             ctx["sel_mfr"] = query_one("SELECT * FROM manufacturer WHERE manufacturer_id=?", (mid,))
@@ -185,35 +216,58 @@ def selected():
     mfr = request.args.get("mfr", "").strip()
     remark = request.args.get("remark", "").strip()
     prov = request.args.get("province", "").strip()
-    pmin, pmax = request.args.get("pmin", ""), request.args.get("pmax", "")
-    sql = ("SELECT s.*, m.name mfr_name, d.generic_name, d.approval_no, b.batch_no "
-           "FROM selected_item s "
-           "LEFT JOIN manufacturer m ON m.manufacturer_id=s.manufacturer_id "
-           "LEFT JOIN drug d ON d.drug_id=s.drug_id "
-           "JOIN vbp_batch b ON b.batch_id=s.batch_id WHERE 1=1 ")
+    raw_min, raw_max = request.args.get("pmin", "").strip(), request.args.get("pmax", "").strip()
+    error = None
+    prices = []
+    for label, raw in (("最低价", raw_min), ("最高价", raw_max)):
+        if not raw:
+            prices.append(None)
+            continue
+        try:
+            price = Decimal(raw)
+        except InvalidOperation:
+            price = None
+        if price is None or not price.is_finite() or price < 0:
+            error = f"{label}须填写非负数字。"
+            break
+        prices.append(float(price))
+    if not error and prices[0] is not None and prices[1] is not None and prices[0] > prices[1]:
+        error = "最低价不能高于最高价。"
+
+    from_sql = ("FROM selected_item s "
+                "LEFT JOIN manufacturer m ON m.manufacturer_id=s.manufacturer_id "
+                "LEFT JOIN drug d ON d.drug_id=s.drug_id "
+                "JOIN vbp_batch b ON b.batch_id=s.batch_id WHERE 1=1 ")
     args = []
     if q:
-        sql += " AND s.product_name LIKE ?"
+        from_sql += " AND s.product_name LIKE ?"
         args.append(f"%{q}%")
     if mfr:
-        sql += " AND m.name LIKE ?"
+        from_sql += " AND m.name LIKE ?"
         args.append(f"%{mfr}%")
     if remark:
-        sql += " AND s.remark=?"
+        from_sql += " AND s.remark=?"
         args.append(remark)
     if prov:
-        sql += " AND EXISTS(SELECT 1 FROM supply_province sp WHERE sp.selected_id=s.selected_id AND sp.province=?)"
+        from_sql += " AND EXISTS(SELECT 1 FROM supply_province sp WHERE sp.selected_id=s.selected_id AND sp.province=?)"
         args.append(prov)
-    if pmin:
-        sql += " AND s.price>=?"
-        args.append(float(pmin))
-    if pmax:
-        sql += " AND s.price<=?"
-        args.append(float(pmax))
-    sql += " ORDER BY s.seq_no LIMIT 300"
-    rows = query(sql, args)
+    if not error and prices[0] is not None:
+        from_sql += " AND s.price>=?"
+        args.append(prices[0])
+    if not error and prices[1] is not None:
+        from_sql += " AND s.price<=?"
+        args.append(prices[1])
+    total = query_one("SELECT COUNT(*) c " + from_sql, args)["c"] if not error else 0
+    page_count = max(1, (total + 24) // 25)
+    page = max(1, min(request.args.get("page", 1, type=int) or 1, page_count))
+    rows = query("SELECT s.*, m.name mfr_name, d.generic_name, d.approval_no, b.batch_no "
+                 + from_sql + " ORDER BY s.seq_no,s.selected_id LIMIT 25 OFFSET ?",
+                 [*args, (page - 1) * 25]) if not error else []
+    prev_url, next_url = pagination_links("selected", page, page_count)
     provinces = query("SELECT DISTINCT province FROM supply_province ORDER BY province")
-    return render_template("selected.html", rows=rows, provinces=provinces)
+    return render_template("selected.html", rows=rows, provinces=provinces,
+                           total=total, page=page, page_count=page_count,
+                           prev_url=prev_url, next_url=next_url, error=error)
 
 
 @app.route("/selected/<int:sid>")
@@ -222,12 +276,18 @@ def selected_detail(sid):
     if not s:
         abort(404)
     provs = query("SELECT province,data_kind FROM supply_province WHERE selected_id=?", (sid,))
-    approval = query_one("SELECT d.data_kind, d.status FROM selected_item s "
+    approval = query_one("SELECT s.data_kind AS selected_data_kind,s.batch_id,s.pack_desc,s.pack_qty,s.pack_unit,"
+                         " d.data_kind,d.status FROM selected_item s "
                          "LEFT JOIN drug d ON d.drug_id=s.drug_id WHERE s.selected_id=?", (sid,))
-    # 同品种其它中选/备供记录（价格对比）
+    # 价格对比要求同批次、同剂型规格和包装，且数据性质相同。
     peers = query("SELECT s.selected_id,s.seq_no,m.name mfr,s.price,s.remark FROM selected_item s "
                   "LEFT JOIN manufacturer m ON m.manufacturer_id=s.manufacturer_id "
-                  "WHERE s.product_name=? AND s.selected_id<>? ORDER BY s.price", (s["product_name"], sid))
+                  "WHERE s.batch_id=? AND s.product_name=? AND s.dosage_form IS ? "
+                  "AND s.specification IS ? AND s.pack_desc IS ? AND s.pack_qty IS ? "
+                  "AND s.pack_unit IS ? AND s.data_kind=? AND s.selected_id<>? ORDER BY s.price",
+                  (approval["batch_id"], s["product_name"], s["dosage_form"], s["specification"],
+                   approval["pack_desc"], approval["pack_qty"], approval["pack_unit"],
+                   approval["selected_data_kind"], sid))
     # 关联违规（企业名+药品名弱关联）
     viols = query("SELECT v.* FROM violation v JOIN manufacturer m ON m.name=v.manufacturer "
                   "WHERE v.product_name=? AND m.manufacturer_id=(SELECT manufacturer_id FROM selected_item WHERE selected_id=?)",
@@ -263,10 +323,23 @@ def catalog():
 # ---------- 企业 ----------
 @app.route("/manufacturers")
 def manufacturers():
+    q = request.args.get("q", "").strip()
+    scope = "all" if request.args.get("scope") == "all" else "selected"
+    from_sql = ("FROM manufacturer m LEFT JOIN selected_item s "
+                "ON s.manufacturer_id=m.manufacturer_id WHERE m.name LIKE ? "
+                "GROUP BY m.manufacturer_id")
+    if scope == "selected":
+        from_sql += " HAVING COUNT(s.selected_id)>0"
+    args = (f"%{q}%",)
+    total = query_one("SELECT COUNT(*) c FROM (SELECT m.manufacturer_id " + from_sql + ")", args)["c"]
+    page_count = max(1, (total + 24) // 25)
+    page = max(1, min(request.args.get("page", 1, type=int) or 1, page_count))
     rows = query("SELECT m.*, COUNT(s.selected_id) n, ROUND(AVG(s.price),2) avg_p "
-                 "FROM manufacturer m LEFT JOIN selected_item s ON s.manufacturer_id=m.manufacturer_id "
-                 "GROUP BY m.manufacturer_id ORDER BY n DESC, m.name")
-    return render_template("manufacturers.html", rows=rows)
+                 + from_sql + " ORDER BY n DESC,m.name LIMIT 25 OFFSET ?", (*args, (page - 1) * 25))
+    prev_url, next_url = pagination_links("manufacturers", page, page_count)
+    return render_template("manufacturers.html", rows=rows, scope=scope, total=total,
+                           page=page, page_count=page_count,
+                           prev_url=prev_url, next_url=next_url)
 
 
 @app.route("/manufacturers/<int:mid>")
@@ -294,14 +367,13 @@ def violations():
 def verify():
     conflict = query("SELECT * FROM v_violation_conflict")
     no_approval = query("SELECT * FROM v_catalog_no_approval")
+    approval_total = query_one("SELECT COUNT(*) c FROM v_catalog_approval_status")["c"]
+    approval_matched = approval_total - len(no_approval)
     # 集采品种未入医保目录（按核心名找空）
     not_in_catalog = unmatched_selected_catalog()
-    # 同品种跨企业中选价差异（价格核验）
-    price_gap = query(
-        "SELECT product_name, COUNT(*) n, ROUND(MIN(price),2) pmin, ROUND(MAX(price),2) pmax,"
-        " ROUND(MAX(price)-MIN(price),2) gap FROM selected_item"
-        " GROUP BY product_name HAVING n>1 AND gap>1 ORDER BY gap DESC LIMIT 20")
+    price_gap = comparable_price_gaps(20)
     return render_template("verify.html", conflict=conflict, no_approval=no_approval,
+                           approval_total=approval_total, approval_matched=approval_matched,
                            not_in_catalog=not_in_catalog, price_gap=price_gap)
 
 
@@ -361,53 +433,75 @@ def ask():
     u = current_user()
     role = u["role"] if u else None
     ctx = {"question": "", "sql": "", "rows": None, "cols": None,
-           "error": None, "elapsed": None}
+           "error": None, "elapsed": None, "truncated": False}
     if request.method == "POST":
         q = request.form.get("question", "").strip()
         edited = request.form.get("edited_sql", "").strip()
         cfg = llmmod.get_config(session)
-        if not cfg["key"]:
+        if not edited and not q:
+            ctx["error"] = "请输入问题或 SQL。"
+            return render_template("ask.html", **ctx)
+        if not edited and not cfg["key"]:
             flash("请先在「API 设置」里填入大模型 API key", "err")
             return redirect(url_for("settings"))
         ctx["question"] = q
+        if edited:
+            sql = llmmod.clean_sql(edited)
+        else:
+            try:
+                sql = llmmod.generate_sql(q, role, cfg)
+            except Exception as exc:
+                ctx["error"] = f"调用大模型失败：{exc}"
+                return render_template("ask.html", **ctx)
+        ctx["sql"] = sql
+        started = time.perf_counter()
         try:
-            sql = llmmod.clean_sql(edited) if edited else llmmod.generate_sql(q, role, cfg)
-            ok, msg = llmmod.validate_sql(sql, role)
-            ctx["sql"] = sql
-            if not ok:
-                ctx["error"] = msg
-            else:
-                import time
-                t0 = time.time()
+            ctx["rows"], ctx["cols"], _, ctx["truncated"] = llmmod.execute_safe_query(
+                get_db(), sql, role)
+        except sqlite3.Error as exc:
+            if not edited:  # 仅在模型生成了语法错误时回喂修正一次。
                 try:
-                    cur = get_db().execute(msg)
-                    ctx["rows"] = cur.fetchall()
-                    ctx["cols"] = [d[0] for d in cur.description]
-                    ctx["sql"] = msg
-                    ctx["elapsed"] = round(time.time() - t0, 3)
-                except Exception as e:
-                    if not edited:  # 回喂修正一次
-                        sql2 = llmmod.generate_sql(q, role, cfg, error_hint=str(e))
-                        ok2, msg2 = llmmod.validate_sql(sql2, role)
-                        if ok2:
-                            cur = get_db().execute(msg2)
-                            ctx["rows"] = cur.fetchall()
-                            ctx["cols"] = [d[0] for d in cur.description]
-                            ctx["sql"] = msg2
-                        else:
-                            ctx["error"] = f"执行失败：{e}"
-                    else:
-                        ctx["error"] = f"执行失败：{e}"
-        except Exception as e:
-            ctx["error"] = f"调用大模型失败：{e}"
+                    sql = llmmod.generate_sql(q, role, cfg, error_hint=str(exc))
+                    ctx["sql"] = sql
+                    ctx["rows"], ctx["cols"], _, ctx["truncated"] = llmmod.execute_safe_query(
+                        get_db(), sql, role)
+                except (llmmod.UnsafeQueryError, llmmod.QueryLimitError, sqlite3.Error) as retry_exc:
+                    ctx["error"] = f"查询失败：{retry_exc}"
+                except Exception as retry_exc:
+                    ctx["error"] = f"调用大模型失败：{retry_exc}"
+            else:
+                ctx["error"] = f"查询失败：{exc}"
+        except (llmmod.UnsafeQueryError, llmmod.QueryLimitError) as exc:
+            ctx["error"] = str(exc)
+        if ctx["rows"] is not None:
+            ctx["elapsed"] = round(time.perf_counter() - started, 3)
     return render_template("ask.html", **ctx)
 
 
 # ---------- 数据管理（仅 admin）：中选记录 CRUD ----------
+def admin_csrf_token():
+    token = session.get("admin_csrf_token")
+    if not isinstance(token, str) or len(token) != 43:
+        token = secrets.token_urlsafe(32)
+        session["admin_csrf_token"] = token
+    return token
+
+
+app.jinja_env.globals["admin_csrf_token"] = admin_csrf_token
+
+
+def require_admin_csrf():
+    token = session.get("admin_csrf_token")
+    submitted = request.form.get("csrf_token", "")
+    if not isinstance(token, str) or not submitted or not secrets.compare_digest(token, submitted):
+        abort(400)
+
+
 @app.route("/admin/selected/new", methods=["GET", "POST"])
 @admin_required
 def admin_selected_new():
     if request.method == "POST":
+        require_admin_csrf()
         f = request.form
         db = get_db()
         try:
@@ -415,7 +509,7 @@ def admin_selected_new():
             cur = db.execute(
                 "INSERT INTO selected_item(batch_id,drug_id,seq_no,product_name,dosage_form,specification,"
                 "pack_qty,pack_unit,manufacturer_id,price,remark,status,source_announcement_id,data_kind)"
-                " VALUES(1,NULL,?,?,?,?,?,?,?,?,?,'有效',1,'模拟')",
+                " VALUES(1,NULL,?,?,?,?,?,?,?,?,?,'有效',NULL,'模拟')",
                 (int(f["seq_no"]), f["product_name"], f["dosage_form"], f["specification"],
                  int(f["pack_qty"] or 0), f["pack_unit"], int(f["manufacturer_id"]),
                  float(f["price"]), f["remark"]))
@@ -439,7 +533,11 @@ def admin_selected_edit(sid):
     s = query_one("SELECT * FROM selected_item WHERE selected_id=?", (sid,))
     if not s:
         abort(404)
+    # 官方清单行保留原文和来源；管理表单只允许编辑模拟记录。
+    if s["data_kind"] != "模拟":
+        abort(403)
     if request.method == "POST":
+        require_admin_csrf()
         f = request.form
         db = get_db()
         try:
@@ -470,6 +568,12 @@ def admin_selected_edit(sid):
 @app.route("/admin/selected/<int:sid>/delete", methods=["POST"])
 @admin_required
 def admin_selected_delete(sid):
+    s = query_one("SELECT data_kind FROM selected_item WHERE selected_id=?", (sid,))
+    if not s:
+        abort(404)
+    if s["data_kind"] != "模拟":
+        abort(403)
+    require_admin_csrf()
     db = get_db()
     try:
         db.execute("BEGIN")
@@ -487,6 +591,7 @@ def admin_selected_delete(sid):
 @app.route("/admin/selected/<int:sid>/invalidate", methods=["POST"])
 @admin_required
 def admin_selected_invalidate(sid):
+    require_admin_csrf()
     db = get_db()
     db.execute("UPDATE selected_item SET status='失效' WHERE selected_id=?", (sid,))
     db.commit()

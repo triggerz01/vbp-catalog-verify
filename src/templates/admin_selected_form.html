@@ -1,8 +1,10 @@
 {% extends "base.html" %}{% block t %}中选记录表单{% endblock %}
 {% block body %}
 <h1>{{ '编辑中选记录' if s else '新增中选记录' }}</h1>
+<p class="page-sub">本表单仅管理模拟记录。真实公告记录保留原文；管理员可在详情页标记其失效。</p>
 <div class="panel" style="max-width:560px">
 <form method="post">
+  <input type="hidden" name="csrf_token" value="{{ admin_csrf_token() }}">
   <p>清单序号：<input name="seq_no" type="number" value="{{ s.seq_no if s else '' }}" {{ 'readonly' if s }} required></p>
   <p>药品名称：<input name="product_name" value="{{ s.product_name if s else '' }}" required size="30"></p>
   <p>剂型：<input name="dosage_form" value="{{ s.dosage_form if s else '' }}"></p>

@@ -16,13 +16,13 @@
   {% else %}<tr><td colspan="9" class="muted">无矛盾（全部一致）</td></tr>{% endfor %}
 </table>
 
-<h2>② 目录条目未匹配到标注在产的批文记录 <span class="tag bad">{{ no_approval|length }}</span></h2>
-<p class="muted">视图 v_catalog_no_approval：按归一化核心名匹配本库批文样本。批文可能来自历史资料，未匹配和“在产”标注均不能确定当前批准状态，以下条目需要进一步核实。</p>
+<h2>② 目录条目未收录历史真实批文证据 <span class="tag {{ 'bad' if no_approval else 'okk' }}">{{ no_approval|length }}</span></h2>
+<p class="muted">本库 {{ approval_total }} 条目录样本中，{{ approval_matched }} 条匹配到历史真实批文记录。历史记录不能证明当前批准状态，现行状态均需到官方渠道核实；未匹配只表示本库样本缺少证据。</p>
 <table>
   <tr><th>目录编号</th><th>通用名</th><th>甲/乙</th><th>板块</th></tr>
   {% for c in no_approval %}
   <tr><td>{{ c.catalog_no }}</td><td>{{ c.product_name }}</td><td>{{ c.category }}</td><td>{{ c.section }}</td></tr>
-  {% else %}<tr><td colspan="4" class="muted">本库目录样本均匹配到标注在产的批文记录；当前状态仍需核实</td></tr>{% endfor %}
+  {% else %}<tr><td colspan="4" class="muted">本库目录样本均匹配到历史真实批文记录；当前批准状态仍待核实。</td></tr>{% endfor %}
 </table>
 
 <h2>③ 集采品种未匹配到目录样本 <span class="tag bad">{{ not_in_catalog|length }}</span></h2>
@@ -35,13 +35,13 @@
   {% else %}<tr><td colspan="3" class="muted">本库集采品种均匹配到目录样本</td></tr>{% endfor %}
 </table>
 
-<h2>④ 同品种跨企业中选价差异 <span class="tag">{{ price_gap|length }}</span></h2>
-<p class="muted">GROUP BY product_name，MAX-MIN 价差 &gt; 1 元——主供/备供/不同企业价格对照</p>
+<h2>④ 同品规跨企业中选价差异 <span class="tag">{{ price_gap|length }}</span></h2>
+<p class="muted">只比较同批次、同药名、剂型、规格和包装的真实记录，且企业不同；价差 &gt; 1 元。不同规格的价格不直接比较。</p>
 <table>
-  <tr><th>药品</th><th>记录数</th><th>最低价</th><th>最高价</th><th>价差</th></tr>
+  <tr><th>药品</th><th>规格</th><th>包装</th><th>企业数</th><th>最低价</th><th>最高价</th><th>价差</th></tr>
   {% for p in price_gap %}
-  <tr><td>{{ p.product_name }}</td><td>{{ p.n }}</td><td>{{ p.pmin }}</td><td>{{ p.pmax }}</td>
+  <tr><td>{{ p.product_name }}</td><td>{{ p.specification }}</td><td>{{ p.pack_desc or ((p.pack_qty or '') ~ (p.pack_unit or '')) }}</td><td>{{ p.mfr_count }}</td><td>{{ p.pmin }}</td><td>{{ p.pmax }}</td>
       <td><b>{{ p.gap }}</b></td></tr>
-  {% endfor %}
+  {% else %}<tr><td colspan="7" class="muted">当前样本没有价差超过 1 元的同品规跨企业记录。</td></tr>{% endfor %}
 </table>
 {% endblock %}
