@@ -46,6 +46,26 @@
   {% else %}<tr><td colspan="5" class="muted">未在医保目录匹配到该品种（核验点）</td></tr>{% endfor %}
 </table>
 
+<h2>变更历史</h2>
+<table>
+  <thead><tr><th>时间</th><th>操作人</th><th>操作</th><th>说明</th><th>变更前后</th></tr></thead>
+  <tbody>
+  {% for log in history %}
+    <tr><td>{{ log.created_at }}</td><td>{{ log.operator }}</td>
+        <td>{{ audit_actions.get(log.action, log.action) }}</td><td>{{ log.reason }}</td>
+        <td>
+          <details>
+            <summary>查看旧值 → 新值</summary>
+            <div>旧值</div><pre style="white-space:pre-wrap;overflow-wrap:anywhere">{{ log.old_value or '—' }}</pre>
+            <div>新值</div><pre style="white-space:pre-wrap;overflow-wrap:anywhere">{{ log.new_value or '—' }}</pre>
+          </details>
+        </td></tr>
+  {% else %}
+    <tr><td colspan="5" class="muted">暂无变更记录</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+
 {% if me and me.role=='admin' %}
 <p style="margin-top:16px">
   <a class="btn sm" href="{{ url_for('admin_selected_edit',sid=s.selected_id) }}">编辑</a>

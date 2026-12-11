@@ -1,14 +1,16 @@
 # -*- coding: utf-8 -*-
 """端到端测试：在库副本上运行，不改动样本库。运行：python test_backend.py"""
+import json
 import os
 import shutil
 import sqlite3
 import tempfile
+from contextlib import closing
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TMP = Path(tempfile.mkdtemp(prefix="medtest_"))
-shutil.copy(ROOT / "med_stat.sqlite", TMP / "test.sqlite")
+shutil.copy(os.environ.get("DB_PATH", ROOT / "med_stat.sqlite"), TMP / "test.sqlite")
 os.environ["DB_PATH"] = str(TMP / "test.sqlite")
 
 import app as appmod
@@ -38,6 +40,12 @@ def count_conflict():
     n = cx.execute("SELECT COUNT(*) FROM v_violation_conflict").fetchone()[0]
     cx.close()
     return n
+
+
+def audit_rows():
+    with closing(sqlite3.connect(os.environ["DB_PATH"])) as cx:
+        cx.row_factory = sqlite3.Row
+        return cx.execute("SELECT * FROM audit_log ORDER BY log_id").fetchall()
 
 
 def main():
@@ -97,6 +105,7 @@ def main():
     check("管理员台", "数据管理工作台".encode() in r.data)
     check("管理员台含标记失效", "标记失效".encode() in r.data)
     check("管理员台含待处置冲突", "待处置冲突".encode() in r.data)
+    audit_start = len(audit_rows())
 
     print("== 管理员 CRUD ==")
     r = c.post("/admin/selected/new", data={
@@ -110,12 +119,16 @@ def main():
         "product_name": "测试药品X改", "dosage_form": "片剂", "specification": "20mg",
         "price": "12.5", "remark": "中选药品", "status": "有效", "manufacturer_id": 1, "provinces": ["北京"]})
     check("编辑302", r.status_code == 302)
-    check("编辑后名称生效", "测试药品X改".encode() in c.get(f"/selected/{sid}").data)
+    detail = c.get(f"/selected/{sid}").get_data(as_text=True)
+    check("编辑后名称生效", "测试药品X改" in detail)
+    check("详情按倒序展示本条历史", "变更历史" in detail and
+          0 <= detail.find("管理员编辑中选记录") < detail.find("管理员新增中选记录"))
     r = c.post("/admin/selected/new", data={
         "seq_no": 901, "product_name": "非法价", "dosage_form": "片剂", "specification": "1mg",
         "price": "-5", "pack_qty": 1, "pack_unit": "盒", "manufacturer_id": 1, "remark": "中选药品"},
         follow_redirects=True)
     check("负价格被CHECK拒绝", "失败".encode() in r.data)
+    check("非法写入未记审计", len(audit_rows()) == audit_start + 2)
     before = count_conflict()
     c.post("/admin/selected/16/invalidate")
     c.post("/admin/selected/17/invalidate")
@@ -124,6 +137,63 @@ def main():
     r = c.post(f"/admin/selected/{sid}/delete")
     check("删除302", r.status_code == 302)
     check("删除后404", c.get(f"/selected/{sid}").status_code == 404)
+
+    print("== 操作审计 ==")
+    logs = audit_rows()[audit_start:]
+    expected = [("insert", sid), ("update", sid), ("invalidate", 16),
+                ("invalidate", 17), ("delete", sid)]
+    actions_match = [(log["action"], log["target_id"]) for log in logs] == expected
+    check("四类操作均留审计且目标正确", actions_match)
+    check("日志含操作人、目标表、时间和原因", actions_match and all(
+        log["operator"] == "admin" and log["target_table"] == "selected_item"
+        and log["created_at"] and log["reason"] for log in logs))
+    if actions_match:
+        inserted, updated, first_invalid, second_invalid, deleted = logs
+        old = json.loads(updated["old_value"])
+        new = json.loads(updated["new_value"])
+        check("新增、编辑、删除快照首尾一致",
+              inserted["old_value"] is None and inserted["new_value"] == updated["old_value"]
+              and updated["new_value"] == deleted["old_value"] and deleted["new_value"] is None)
+        check("快照含价格、真实性和供应省份变更",
+              old["price"] == 9.9 and new["price"] == 12.5 and new["data_kind"] == "模拟"
+              and [p["province"] for p in old["supply_provinces"]] == ["北京", "山东"]
+              and [p["province"] for p in new["supply_provinces"]] == ["北京"])
+        check("标记失效保存状态变更", all(
+            json.loads(log["old_value"])["status"] == "有效"
+            and json.loads(log["new_value"])["status"] == "失效"
+            for log in (first_invalid, second_invalid)))
+    workspace = c.get("/workspace").get_data(as_text=True)
+    check("工作台展示最近操作及已删除目标", "最近操作" in workspace
+          and f"selected_item #{sid}" in workspace and "管理员删除中选记录" in workspace)
+
+    # 在测试库中模拟日志写入失败，检查业务操作也会回滚。
+    with closing(sqlite3.connect(os.environ["DB_PATH"])) as cx:
+        cx.execute("CREATE TRIGGER reject_test_audit BEFORE INSERT ON audit_log "
+                   "BEGIN SELECT RAISE(ABORT, 'test audit failure'); END")
+    new_data = {
+        "seq_no": 902, "product_name": "审计回滚测试", "dosage_form": "片剂",
+        "specification": "1mg", "price": "5", "pack_qty": 1, "pack_unit": "盒",
+        "manufacturer_id": 1, "remark": "中选药品", "provinces": ["北京"],
+    }
+    r = c.post("/admin/selected/new", data=new_data)
+    with closing(sqlite3.connect(os.environ["DB_PATH"])) as cx:
+        item = cx.execute("SELECT 1 FROM selected_item WHERE seq_no=902").fetchone()
+        cx.execute("DROP TRIGGER reject_test_audit")
+    check("审计写入失败时业务回滚", "新增失败".encode() in r.data
+          and item is None and len(audit_rows()) == audit_start + 5)
+    r = c.post("/admin/selected/new", data=new_data)
+    check("新增不复用已删除记录的编号", r.status_code == 302
+          and int(r.headers["Location"].rsplit("/", 1)[-1]) > sid)
+
+    with closing(sqlite3.connect(os.environ["DB_PATH"])) as cx, cx:
+        cx.executemany(
+            "INSERT INTO audit_log(operator,action,target_table,target_id,reason,created_at) "
+            "VALUES('admin','update','selected_item',?,?,'2099-01-01 00:00:00')",
+            [(sid, f"最近操作测试-{i:02d}") for i in range(21)])
+    workspace = c.get("/workspace").get_data(as_text=True)
+    check("工作台同一秒按编号倒序且只取20条", "最近操作测试-00" not in workspace
+          and workspace.count("最近操作测试-") == 20
+          and workspace.index("最近操作测试-20") < workspace.index("最近操作测试-01"))
 
     print("== Text2SQL 安全与页面（不依赖外部 API） ==")
     check("/ask=200", c.get("/ask").status_code == 200)

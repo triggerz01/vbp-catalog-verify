@@ -4,12 +4,14 @@
 角色权限在应用层 + SQL 层实现（SQLite 不支持 GRANT）。
 """
 import hashlib
+import json
 import os
 from functools import wraps
 from pathlib import Path
 
 from flask import (Flask, abort, flash, redirect, render_template, request,
                    session, url_for)
+from werkzeug.exceptions import NotFound
 
 from db import query, query_one, get_db, close_db
 import llm as llmmod
@@ -20,6 +22,17 @@ app.teardown_appcontext(close_db)
 
 ROLES = {"admin": "管理员", "hospital": "医院采购", "pharma": "药企合规",
          "researcher": "研究员", "public": "公众"}
+AUDIT_ACTIONS = {"insert": "新增", "update": "编辑", "delete": "删除", "invalidate": "标记失效"}
+
+
+def audit_db():
+    db = get_db()
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='audit_log'").fetchone():
+        # 兼容仓库中已有的数据库，复用重建库使用的审计 DDL。
+        schema = Path(__file__).with_name("schema.sql").read_text(encoding="utf-8")
+        ddl = schema.split("-- audit_log: begin\n", 1)[1].split("-- audit_log: end", 1)[0]
+        db.executescript("BEGIN IMMEDIATE;\n" + ddl + "COMMIT;")
+    return db
 
 
 # ---------- 登录与角色 ----------
@@ -148,6 +161,9 @@ def workspace():
 
     if role == "admin":
         ctx["mock_stat"] = query("SELECT data_kind,COUNT(*) n FROM selected_item GROUP BY data_kind")
+        ctx["recent_operations"] = audit_db().execute(
+            "SELECT * FROM audit_log ORDER BY created_at DESC, log_id DESC LIMIT 20").fetchall()
+        ctx["audit_actions"] = AUDIT_ACTIONS
         return render_template("ws_admin.html", **ctx)
 
     return redirect(url_for("index"))
@@ -211,7 +227,11 @@ def selected_detail(sid):
                  "OR EXISTS(SELECT 1 FROM drug d WHERE d.drug_id=(SELECT drug_id FROM selected_item WHERE selected_id=?) "
                  "AND (c.norm_name LIKE '%'||d.core_name||'%' OR d.core_name LIKE '%'||c.norm_name||'%'))",
                  (sid, sid))
-    return render_template("selected_detail.html", s=s, provs=provs, peers=peers, viols=viols, cats=cats)
+    history = audit_db().execute(
+        "SELECT * FROM audit_log WHERE target_table='selected_item' AND target_id=? "
+        "ORDER BY created_at DESC, log_id DESC", (sid,)).fetchall()
+    return render_template("selected_detail.html", s=s, provs=provs, peers=peers, viols=viols,
+                           cats=cats, history=history, audit_actions=AUDIT_ACTIONS)
 
 
 # ---------- 医保目录 ----------
@@ -367,29 +387,54 @@ def ask():
 
 
 # ---------- 数据管理（仅 admin）：中选记录 CRUD ----------
+def selected_snapshot(db, sid):
+    row = db.execute("SELECT * FROM selected_item WHERE selected_id=?", (sid,)).fetchone()
+    if row is None:
+        return None
+    snapshot = dict(row)
+    snapshot["supply_provinces"] = [
+        dict(p) for p in db.execute(
+            "SELECT province,data_kind FROM supply_province WHERE selected_id=? ORDER BY province", (sid,))
+    ]
+    return json.dumps(snapshot, ensure_ascii=False, indent=2)
+
+
+def log_selected_change(db, sid, action, old_value, new_value, reason):
+    # 应用层可直接取得当前账号和操作原因；与业务写入共用连接和事务。
+    db.execute(
+        "INSERT INTO audit_log(operator,action,target_table,target_id,old_value,new_value,reason) "
+        "VALUES(?,?,'selected_item',?,?,?,?)",
+        (current_user()["username"], action, sid, old_value, new_value, reason))
+
+
 @app.route("/admin/selected/new", methods=["GET", "POST"])
 @admin_required
 def admin_selected_new():
     if request.method == "POST":
         f = request.form
-        db = get_db()
+        db = audit_db()
         try:
-            db.execute("BEGIN")
-            cur = db.execute(
-                "INSERT INTO selected_item(batch_id,drug_id,seq_no,product_name,dosage_form,specification,"
+            db.execute("BEGIN IMMEDIATE")
+            # SQLite 默认可能复用已删除的最大主键，审计历史必须保留原有归属。
+            sid = db.execute(
+                "SELECT MAX(COALESCE((SELECT MAX(selected_id) FROM selected_item), 0), "
+                "COALESCE((SELECT MAX(target_id) FROM audit_log WHERE target_table='selected_item'), 0)) + 1"
+            ).fetchone()[0]
+            db.execute(
+                "INSERT INTO selected_item(selected_id,batch_id,drug_id,seq_no,product_name,dosage_form,specification,"
                 "pack_qty,pack_unit,manufacturer_id,price,remark,status,source_announcement_id,data_kind)"
-                " VALUES(1,NULL,?,?,?,?,?,?,?,?,?,'有效',1,'模拟')",
-                (int(f["seq_no"]), f["product_name"], f["dosage_form"], f["specification"],
+                " VALUES(?,1,NULL,?,?,?,?,?,?,?,?,?,'有效',1,'模拟')",
+                (sid, int(f["seq_no"]), f["product_name"], f["dosage_form"], f["specification"],
                  int(f["pack_qty"] or 0), f["pack_unit"], int(f["manufacturer_id"]),
                  float(f["price"]), f["remark"]))
-            sid = cur.lastrowid
             for p in request.form.getlist("provinces"):
                 db.execute("INSERT OR IGNORE INTO supply_province(selected_id,province,data_kind) VALUES(?,?,'模拟')", (sid, p))
+            log_selected_change(db, sid, "insert", None, selected_snapshot(db, sid), "管理员新增中选记录")
             db.execute("COMMIT")
             flash("已新增中选记录", "ok")
             return redirect(url_for("selected_detail", sid=sid))
         except Exception as e:
-            db.execute("ROLLBACK")
+            db.rollback()
             flash(f"新增失败：{e}", "err")
     mfrs = query("SELECT manufacturer_id,name FROM manufacturer ORDER BY name")
     return render_template("admin_selected_form.html", mfrs=mfrs, s=None)
@@ -403,9 +448,12 @@ def admin_selected_edit(sid):
         abort(404)
     if request.method == "POST":
         f = request.form
-        db = get_db()
+        db = audit_db()
         try:
-            db.execute("BEGIN")
+            db.execute("BEGIN IMMEDIATE")
+            old_value = selected_snapshot(db, sid)
+            if old_value is None:
+                abort(404)
             db.execute("UPDATE selected_item SET product_name=?,dosage_form=?,specification=?,price=?,"
                        "remark=?,status=?,manufacturer_id=? WHERE selected_id=?",
                        (f["product_name"], f["dosage_form"], f["specification"], float(f["price"]),
@@ -413,11 +461,15 @@ def admin_selected_edit(sid):
             db.execute("DELETE FROM supply_province WHERE selected_id=?", (sid,))
             for p in request.form.getlist("provinces"):
                 db.execute("INSERT OR IGNORE INTO supply_province(selected_id,province,data_kind) VALUES(?,?,'模拟')", (sid, p))
+            log_selected_change(db, sid, "update", old_value, selected_snapshot(db, sid), "管理员编辑中选记录")
             db.execute("COMMIT")
             flash("已保存", "ok")
             return redirect(url_for("selected_detail", sid=sid))
+        except NotFound:
+            db.rollback()
+            raise
         except Exception as e:
-            db.execute("ROLLBACK")
+            db.rollback()
             flash(f"保存失败：{e}", "err")
     mfrs = query("SELECT manufacturer_id,name FROM manufacturer ORDER BY name")
     provs = [r["province"] for r in query("SELECT province FROM supply_province WHERE selected_id=?", (sid,))]
@@ -427,15 +479,18 @@ def admin_selected_edit(sid):
 @app.route("/admin/selected/<int:sid>/delete", methods=["POST"])
 @admin_required
 def admin_selected_delete(sid):
-    db = get_db()
+    db = audit_db()
     try:
-        db.execute("BEGIN")
+        db.execute("BEGIN IMMEDIATE")
+        old_value = selected_snapshot(db, sid)
         db.execute("DELETE FROM supply_province WHERE selected_id=?", (sid,))
         db.execute("DELETE FROM selected_item WHERE selected_id=?", (sid,))
+        if old_value is not None:
+            log_selected_change(db, sid, "delete", old_value, None, "管理员删除中选记录")
         db.execute("COMMIT")
         flash("已删除", "ok")
     except Exception as e:
-        db.execute("ROLLBACK")
+        db.rollback()
         flash(f"删除失败：{e}", "err")
     return redirect(url_for("selected"))
 
@@ -444,9 +499,14 @@ def admin_selected_delete(sid):
 @app.route("/admin/selected/<int:sid>/invalidate", methods=["POST"])
 @admin_required
 def admin_selected_invalidate(sid):
-    db = get_db()
-    db.execute("UPDATE selected_item SET status='失效' WHERE selected_id=?", (sid,))
-    db.commit()
+    db = audit_db()
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        old_value = selected_snapshot(db, sid)
+        db.execute("UPDATE selected_item SET status='失效' WHERE selected_id=?", (sid,))
+        if old_value is not None:
+            log_selected_change(db, sid, "invalidate", old_value, selected_snapshot(db, sid),
+                                "管理员标记失效（核验处置）")
     flash("已将该中选记录标记为「失效」，核验矛盾随之消除", "ok")
     return redirect(url_for("verify"))
 

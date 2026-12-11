@@ -18,7 +18,7 @@ from pathlib import Path
 from parse_catalog import generic_of, core_of
 
 ROOT = Path(__file__).resolve().parent.parent
-DB = ROOT / "med_stat.sqlite"
+DB = Path(os.environ.get("DB_PATH", ROOT / "med_stat.sqlite"))
 SCHEMA = ROOT / "src" / "schema.sql"
 SUPPLY = ROOT / "data" / "processed" / "supply_batch9.csv"
 CATALOG = ROOT / "data" / "processed" / "catalog_subset.csv"
@@ -161,7 +161,7 @@ def main():
     # ---- 验证 ----
     print("== 表行数 ==")
     for t in ["manufacturer", "drug", "vbp_batch", "announcement", "selected_item",
-              "supply_province", "catalog_entry", "violation", "user_account"]:
+              "supply_province", "catalog_entry", "violation", "user_account", "audit_log"]:
         print(f"  {t}: {cur.execute(f'SELECT COUNT(*) FROM {t}').fetchone()[0]}")
     print("\n== 核验1：已取消资格/断供但中选记录仍有效（v_violation_conflict） ==")
     for row in cur.execute("SELECT manufacturer,product_name,viol_type,batch_no,seq_no,price,selected_status FROM v_violation_conflict"):

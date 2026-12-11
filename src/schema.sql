@@ -81,6 +81,24 @@ CREATE UNIQUE INDEX idx_selected_batch_seq ON selected_item(batch_id, seq_no);
 CREATE INDEX idx_selected_name ON selected_item(product_name);
 CREATE INDEX idx_selected_mfr  ON selected_item(manufacturer_id);
 
+-- audit_log: begin
+-- 不设业务外键，删除中选记录后保留日志。
+CREATE TABLE IF NOT EXISTS audit_log (
+  log_id       INTEGER PRIMARY KEY,
+  operator     TEXT NOT NULL,
+  action       TEXT NOT NULL CHECK(action IN ('insert','update','delete','invalidate')),
+  target_table TEXT NOT NULL,
+  target_id    INTEGER NOT NULL,
+  old_value    TEXT,
+  new_value    TEXT,
+  reason       TEXT NOT NULL,
+  created_at   TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_audit_target
+  ON audit_log(target_table, target_id, created_at DESC, log_id DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_recent ON audit_log(created_at DESC, log_id DESC);
+-- audit_log: end
+
 -- ---------- 供应省份（中选记录 : 省份 = m:n） ----------
 CREATE TABLE supply_province (
   selected_id INTEGER NOT NULL
