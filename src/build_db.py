@@ -11,6 +11,7 @@
 """
 import csv
 import hashlib
+import os
 import re
 import secrets
 import sqlite3
@@ -21,7 +22,7 @@ from import_source_data import import_source_data
 from reconcile_approvals import reconcile_approvals
 
 ROOT = Path(__file__).resolve().parent.parent
-DB = ROOT / "med_stat.sqlite"
+DB = Path(os.environ.get("DB_PATH") or ROOT / "med_stat.sqlite")
 SCHEMA = ROOT / "src" / "schema.sql"
 SUPPLY = ROOT / "data" / "processed" / "supply_batch9.csv"
 CATALOG = ROOT / "data" / "processed" / "catalog_subset.csv"
@@ -161,6 +162,7 @@ def main():
     print("== 表行数 ==")
     for t in ["manufacturer", "drug", "approval_evidence", "vbp_batch", "announcement",
               "selected_item", "supply_province", "catalog_entry", "violation", "user_account",
+              "audit_log",
               *source_counts]:
         print(f"  {t}: {cur.execute(f'SELECT COUNT(*) FROM {t}').fetchone()[0]}")
     print(f"\n历史快照与天津附件同证号属性差异：{len(approval_conflicts)} 个证号")

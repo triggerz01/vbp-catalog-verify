@@ -20,6 +20,7 @@ python parse_catalog.py    # 医保目录解析 + 品种匹配（41 品种 / 76 
 # python parse_verified.py
 python build_db.py         # 建表 + 导入 -> med_stat.sqlite
 # 仅升级旧版现有库（保留本地编辑），改用：python migrate_catalog_evidence.py
+# 旧版现有库补建操作审计表：python migrate_audit.py
 
 # 3) 启动
 python app.py              # 默认 127.0.0.1:5000
@@ -41,7 +42,7 @@ python test_source_data.py    # 四类全国/地方明细的入库及来源校�
 
 | 账号 | 角色 | 权限 |
 |---|---|---|
-| admin | 管理员 | 检索与核验；模拟中选记录增删改；真实记录可标记失效 |
+| admin | 管理员 | 检索与核验；模拟中选记录增删改；真实记录可标记失效；查看操作审计 |
 | hospital01 | 医院采购 | 只读：检索、核验、统计 |
 | pharma01 | 药企合规 | 只读：检索、核验、统计 |
 | researcher01 | 研究员 | 只读：检索、核验、统计 |
@@ -73,7 +74,7 @@ python test_source_data.py    # 四类全国/地方明细的入库及来源校�
 ## 四、目录结构
 
 ```
-med_stat.sqlite            数据库（14 表 + 4 视图）
+med_stat.sqlite            数据库（15 表 + 4 视图）
 src/
   schema.sql               核心业务及批文来源证据 DDL
   source_data.sql          四类全国/地方原表明细 DDL
@@ -83,6 +84,7 @@ src/
   parse_catalog.py         目录解析 + 品种匹配（通用名/核心名归一化）
   build_db.py              建库 + 导入 + 核验自检
   migrate_catalog_evidence.py  旧版库视图与公告文号迁移（自动备份原库）
+  migrate_audit.py         旧版库操作审计表迁移
   db.py                    连接与查询助手
   app.py                   全部路由 / 登录 / 角色装饰器 / 事务
   test_backend.py          端到端测试（在库副本上运行）
@@ -115,6 +117,7 @@ data/
 | 交叉核验 | 同品规跨企业价格差 | `/verify` 板块④ | 同批次、品名、剂型、规格、包装分组 + MAX-MIN |
 | 数据管理 | 模拟中选记录增删改 | `/admin/selected/*` | 事务 + CHECK/UNIQUE 约束；新增记录不挂接官方公告，真实记录编辑/删除返回 403 |
 | 业务流程 | 真实或模拟中选记录标记失效（核验闭环） | `/admin/selected/<id>/invalidate` | UPDATE status + 视图联动；管理 POST 校验 CSRF token |
+| 操作审计 | 记录管理员写操作及前后快照，查看最近操作与单条历史 | 管理工作台、`/selected/<id>` | `audit_log`；日志与业务写入同一事务，历史仅管理员可见 |
 | 用户与权限 | 登录 / 角色 | `/login` 装饰器 | pbkdf2 哈希 + admin_required |
 | 智能查询 | 自然语言生成或手写只读 SQL 并展示结果 | `/ask` `/settings` | SQLite 授权器 + 角色范围 + 200 行上限 + 执行预算；key 暂存于服务进程 |
 
