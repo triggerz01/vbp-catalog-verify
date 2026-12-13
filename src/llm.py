@@ -12,11 +12,23 @@ import secrets
 import sqlite3
 import threading
 import time
+import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
+
+
+def _official_deepseek(base_url):
+    endpoint = urlsplit(base_url)
+    return (endpoint.scheme == "https"
+            and endpoint.netloc.lower() in ("api.deepseek.com", "api.deepseek.com:443")
+            and endpoint.path.rstrip("/") in ("", "/v1")
+            and not endpoint.query and not endpoint.fragment)
+
 
 # 默认服务商（DeepSeek，OpenAI 兼容），设置页可改
 DEFAULT_BASE_URL = os.environ.get("LLM_BASE_URL", "https://api.deepseek.com")
-DEFAULT_MODEL = os.environ.get("LLM_MODEL", "deepseek-chat")
+DEFAULT_MODEL = os.environ.get(
+    "LLM_MODEL", "deepseek-flash" if _official_deepseek(DEFAULT_BASE_URL) else "deepseek-chat")
 
 # Flask 默认 session 是签名 Cookie，不可在其中保存 API key。
 # 空字符串表示用户明确清除 key，并覆盖 LLM_API_KEY 环境变量。
@@ -121,23 +133,68 @@ def get_config(session):
     }
 
 
+def _open_completion(url, payload, key, official):
+    def make_request():
+        req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+        req.add_unredirected_header("Authorization", "Bearer " + key)
+        return req
+
+    request = make_request()
+    target = request.host
+    try:
+        return urllib.request.urlopen(request, timeout=60)
+    except urllib.error.URLError as exc:
+        # urllib 选用代理时会把 request.host 改为代理地址。仅代理拒绝建连时
+        # 重试一次。已经得到 HTTP 响应或发生超时时，不能重复提交生成请求。
+        if (not official or request.host == target or isinstance(exc, urllib.error.HTTPError)
+                or not isinstance(exc.reason, ConnectionRefusedError)):
+            raise
+        direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        return direct.open(make_request(), timeout=60)
+
+
 def call_llm(messages, cfg):
-    url = cfg["base_url"].rstrip("/") + "/chat/completions"
-    body = {"model": cfg["model"], "messages": messages,
+    base_url = cfg["base_url"].rstrip("/")
+    official = _official_deepseek(base_url)
+    model = cfg["model"]
+    # 旧设置页可能仍保存已停用的官方别名，第三方兼容服务保持原模型名。
+    if official and model == "deepseek-chat":
+        model = "deepseek-flash"
+    body = {"model": model, "messages": messages,
             "temperature": 0.1, "max_tokens": 800, "stream": False}
-    req = urllib.request.Request(
-        url, data=json.dumps(body).encode("utf-8"),
-        headers={"Content-Type": "application/json",
-                 "Authorization": "Bearer " + cfg["key"]})
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-    return data["choices"][0]["message"]["content"]
+    if official and model in ("deepseek-flash", "deepseek-v4-flash"):
+        body["thinking"] = {"type": "disabled"}
+    try:
+        with _open_completion(base_url + "/chat/completions",
+                              json.dumps(body).encode("utf-8"), cfg["key"], official) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        content = data["choices"][0]["message"]["content"]
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError("模型没有返回 SQL，请检查模型名称或重试。")
+        return content
+    except urllib.error.HTTPError as exc:
+        tips = {401: "API key 验证失败，请检查密钥与接口地址是否匹配。",
+                402: "模型账户余额不足，请查看服务商账户。",
+                404: "请检查接口地址和模型名称。",
+                429: "请求过于频繁，请稍后再试。"}
+        exc.close()
+        raise ValueError(f"HTTP {exc.code}，{tips.get(exc.code, '请检查模型服务与请求设置。')}") from exc
+    except urllib.error.URLError as exc:
+        if isinstance(exc.reason, ConnectionRefusedError):
+            raise ValueError("连接被拒绝，请检查接口地址、端口和网络代理。") from exc
+        raise ValueError("无法连接模型服务，请检查网络、接口地址和代理设置。") from exc
+    except TimeoutError as exc:
+        raise ValueError("模型响应超时，请稍后重试。") from exc
+    except (KeyError, IndexError, TypeError, json.JSONDecodeError) as exc:
+        raise ValueError("模型响应格式异常，请确认接口兼容 Chat Completions。") from exc
 
 
 def generate_sql(question, role, cfg, error_hint=None):
     sys = ("你是 SQL 助手。基于以下 SQLite schema 生成**一条只读 SELECT** 查询。"
            "只输出 SQL 本身，不要解释、不要 markdown 代码块、不要分号结尾。"
-           "禁止写操作。优先使用简洁 JOIN。涉及核验时可用已有视图。\n" + SCHEMA_DOC)
+           "禁止写操作。优先使用简洁 JOIN。涉及核验时仅使用当前角色可访问的视图。"
+           "查询某省的中选和备供记录时，用 selected_item 关联 supply_province、"
+           "manufacturer 和 vbp_batch。包装取 pack_desc，主备供类型取 remark。\n" + SCHEMA_DOC)
     user = f"用户角色：{role or '公众'}。\n问题：{question}"
     if error_hint:
         user += f"\n上次 SQL 执行报错：{error_hint}，请修正后重新生成。"

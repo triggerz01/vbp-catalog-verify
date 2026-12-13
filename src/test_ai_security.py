@@ -1,12 +1,73 @@
 # -*- coding: utf-8 -*-
 """AI SQL sandbox tests. Run with: python -m unittest src/test_ai_security.py"""
+import io
+import json
 import sqlite3
 import sys
 import unittest
+import urllib.error
+import urllib.request
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import llm
+
+
+class ModelConnectionTests(unittest.TestCase):
+    def setUp(self):
+        self.cfg = {"base_url": "https://api.deepseek.com/v1",
+                    "model": "deepseek-chat", "key": "test-only"}
+
+    @staticmethod
+    def refused(req, timeout):
+        # Match the host mutation that urllib performs when it selects a proxy.
+        req.set_proxy("127.0.0.1:9999", "http")
+        raise urllib.error.URLError(ConnectionRefusedError("proxy refused"))
+
+    def test_refused_proxy_retries_once_with_an_unmodified_request(self):
+        with patch.object(urllib.request, "urlopen", side_effect=self.refused) as first, \
+                patch.object(urllib.request, "build_opener") as direct:
+            direct.return_value.open.return_value = io.BytesIO(
+                b'{"choices":[{"message":{"content":"SELECT 1"}}]}')
+            self.assertEqual(llm.call_llm([], self.cfg), "SELECT 1")
+            first.assert_called_once()
+            direct.return_value.open.assert_called_once()
+            req = direct.return_value.open.call_args.args[0]
+            self.assertIsNot(req, first.call_args.args[0])
+            self.assertEqual(req.host, "api.deepseek.com")
+            self.assertEqual(req.full_url, "https://api.deepseek.com/v1/chat/completions")
+            self.assertEqual(req.get_header("Authorization"), "Bearer test-only")
+            self.assertNotIn("Authorization", req.headers)
+            self.assertEqual(direct.call_args.args[0].proxies, {})
+            body = json.loads(req.data)
+            self.assertEqual(body["model"], "deepseek-flash")
+            self.assertEqual(body["thinking"], {"type": "disabled"})
+
+    def test_other_service_keeps_its_model_and_proxy(self):
+        self.cfg["base_url"] = "https://api.deepseek.com.example.org/v1"
+        with patch.object(urllib.request, "urlopen", side_effect=self.refused) as first, \
+                patch.object(urllib.request, "build_opener") as direct:
+            with self.assertRaisesRegex(ValueError, "连接被拒绝"):
+                llm.call_llm([], self.cfg)
+            direct.assert_not_called()
+            body = json.loads(first.call_args.args[0].data)
+            self.assertEqual(body["model"], "deepseek-chat")
+            self.assertNotIn("thinking", body)
+
+    def test_no_replay_after_http_error_timeout_or_direct_refusal(self):
+        cases = [(urllib.error.HTTPError("https://api.deepseek.com", 401,
+                                        "unauthorized", {}, None), "401"),
+                 (TimeoutError(), "超时"),
+                 (urllib.error.URLError(ConnectionRefusedError()), "连接被拒绝")]
+        for error, message in cases:
+            with self.subTest(message=message), \
+                    patch.object(urllib.request, "urlopen", side_effect=error) as first, \
+                    patch.object(urllib.request, "build_opener") as direct:
+                with self.assertRaisesRegex(ValueError, message):
+                    llm.call_llm([], self.cfg)
+                first.assert_called_once()
+                direct.assert_not_called()
 
 
 class SafeQueryTests(unittest.TestCase):

@@ -38,6 +38,8 @@ python test_source_data.py    # 四类全国/地方明细的入库及来源校�
 
 测试智能查询时访问 `/ask`：手写 SQL 无需 API key；自然语言生成 SQL 需先在 `/settings` 填写 DeepSeek 或其他 OpenAI 兼容服务的 key、接口地址与模型。通过页面输入的 key 仅暂存于本机服务进程内，服务重启即清除；浏览器 Cookie 只保存随机会话标识。查询只开放业务表和来源证据表；登录用户还可访问四个核验视图。执行时使用 SQLite 授权器、只读设置、最多 200 行结果和执行预算。
 
+DeepSeek 官方接口默认使用 `https://api.deepseek.com` 和 `deepseek-flash`。若代理拒绝建立连接（Windows 错误 10061），后端仅对 DeepSeek 官方 HTTPS 接口直连重试一次，其他模型网关沿用原代理配置。收到 HTTP 401 时请检查密钥和接口是否匹配，收到 HTTP 402 时请检查模型账户余额。
+
 ## 二、演示账号（口令统一 `meddemo`）
 
 | 账号 | 角色 | 权限 |
