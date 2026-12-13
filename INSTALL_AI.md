@@ -7,10 +7,10 @@
 
 1. 获取正确版本
 优先使用我提供的完整项目 ZIP 或已解压目录。如果没有，在新的可写目录执行
-git clone --depth 1 --single-branch --branch codex/reproduce https://github.com/triggerz01/vbp-catalog-verify.git vbp-demo
+git clone --depth 1 --single-branch --branch main https://github.com/triggerz01/vbp-catalog-verify.git vbp-demo
 没有 Git 时可下载并完整解压
-https://github.com/triggerz01/vbp-catalog-verify/archive/refs/heads/codex/reproduce.zip
-不要直接下载 main。找到同时包含 start.cmd、requirements.txt、src/app.py 和 med_stat.sqlite 的目录。目标目录已存在时先检查，勿强制覆盖或重置。
+https://github.com/triggerz01/vbp-catalog-verify/archive/refs/heads/main.zip
+默认分支 main 即为课程提交版。找到同时包含 start.cmd、requirements.txt、src/app.py 和 med_stat.sqlite 的目录。目标目录已存在时先检查，勿强制覆盖或重置。
 
 2. 准备环境
 检查操作系统和 Python 版本。建议用标准 64 位 CPython 3.12 或 3.14，包含 venv、pip 和 sqlite3。缺少 Python 时，按系统选择官方安装方式，优先用户级安装。只在项目 .venv 内安装依赖。使用项目根目录中的 med_stat.sqlite。不要运行 build_db.py 或迁移脚本，不要重置数据库、修改样本或占用别的项目的 DB_PATH。

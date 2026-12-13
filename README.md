@@ -6,9 +6,9 @@
 
 ## 一、快速开始
 
-**[交给本机 AI 安装的完整提示词](INSTALL_AI.md)** · [下载交付分支 ZIP](https://github.com/triggerz01/vbp-catalog-verify/archive/refs/heads/codex/reproduce.zip)
+**[下载课程提交版 ZIP](https://github.com/triggerz01/vbp-catalog-verify/archive/refs/heads/main.zip)** · [交给本机 AI 安装的完整提示词](INSTALL_AI.md)
 
-本次演示使用 `codex/reproduce` 分支。已附完整的 `med_stat.sqlite`，包含 15 张表和 4 个视图。先将项目完整解压到有写权限的新目录。安装标准 64 位 Python 3.12 或 3.14（Windows 安装时勾选加入 PATH）。数据库随 Python 提供的 SQLite 即可打开。
+课程提交版位于默认分支 `main`。点击上方链接或仓库首页的 **Code → Download ZIP** 即可下载。项目已附完整的 `med_stat.sqlite`，包含 15 张表和 4 个视图，可直接使用。先将项目完整解压到有写权限的新目录。安装标准 64 位 Python 3.12 或 3.14（Windows 安装时勾选加入 PATH）。Python 自带 SQLite，无需单独安装数据库服务器。
 
 ### Windows 启动
 
