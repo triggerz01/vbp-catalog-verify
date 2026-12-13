@@ -2,6 +2,9 @@
 __pycache__/
 *.pyc
 *.pyo
+.venv/
+.env
+wheelhouse/
 
 # WorkBuddy 内部数据（不上公开仓库）
 .workbuddy/

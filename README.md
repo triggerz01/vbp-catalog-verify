@@ -6,35 +6,61 @@
 
 ## 一、快速开始
 
-```bash
-# 1) 装依赖（仅 Flask）
-python -m pip install flask
+**[交给本机 AI 安装的完整提示词](INSTALL_AI.md)** · [下载交付分支 ZIP](https://github.com/triggerz01/vbp-catalog-verify/archive/refs/heads/codex/reproduce.zip)
 
-# 2) 重建数据库（固定快照 + 有来源的历史真实数据 + 明确标注的模拟数据）
-cd src
-python parse_supply.py     # 供应清单文本 -> CSV（121 条）
-python parse_catalog.py    # 医保目录解析 + 品种匹配（41 品种 / 76 条目）
+本次演示使用 `codex/reproduce` 分支。已附完整的 `med_stat.sqlite`，包含 15 张表和 4 个视图。先将项目完整解压到有写权限的新目录。安装标准 64 位 Python 3.12 或 3.14（Windows 安装时勾选加入 PATH）。数据库随 Python 提供的 SQLite 即可打开。
 
-# 如需从批文 ZIP、附件重新生成核验台账，先 pip install pdfplumber lxml openpyxl（test_verified_data.py 也使用这些依赖）
-# python parse_provincial.py
-# python parse_verified.py
-python build_db.py         # 建表 + 导入 -> med_stat.sqlite
-# 仅升级旧版现有库（保留本地编辑），改用：python migrate_catalog_evidence.py
-# 旧版现有库补建操作审计表：python migrate_audit.py
+### Windows 启动
 
-# 3) 启动
-python app.py              # 默认 127.0.0.1:5000
+双击根目录的 **start.cmd**。脚本在项目内创建或复用 `.venv`、安装固定版本依赖，使用根目录的数据库启动网站。GitHub 源码版首次安装需联网访问 PyPI。另发的 Windows x64 课程提交包附有 `wheelhouse`，可在已安装标准 Python 的电脑上离线启动。
 
-# 4) 端到端测试（在库副本上跑，不动样本库）
-python test_backend.py     # 在库副本上运行端到端断言，末尾输出通过数
-python -m unittest test_ai_security.py  # 智能查询的 SQL 权限、结果与执行预算测试
-python test_verified_data.py  # 全量回查原始注册记录及入库关联
-python test_source_data.py    # 四类全国/地方明细的入库及来源校验
+看到 `Running on` 后打开 [http://127.0.0.1:5000/](http://127.0.0.1:5000/)。保持窗口运行，按 Ctrl+C 停止。下次仍双击同一脚本，已有数据会保留。如果 5000 被占用，在项目目录打开 PowerShell 运行以下两行，再访问 [5001 端口](http://127.0.0.1:5001/)。
+
+```powershell
+$env:PORT = '5001'
+.\start.cmd
 ```
 
-> 原始来源及处理后 CSV 已随仓库提供，重建数据库无需联网。
-> `build_db.py` 会重建并替换现有数据库；需要保留已有本地记录时，运行 `migrate_catalog_evidence.py`，脚本会先在系统临时目录备份原库。
-> PDF→文本这一步如需重跑原始 PDF，可用 `pypdf` 或 WorkBuddy PDF 工具提取后覆盖 `data/raw/` 同名快照。
+### 手动启动
+
+以下命令从项目根目录执行，适合自行指定解释器。确保当前终端未设置指向其他数据库的 `DB_PATH`。
+
+```powershell
+# Windows PowerShell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe src\app.py
+```
+
+```bash
+# macOS / Linux
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python src/app.py
+```
+
+### 核对初始数据和功能
+
+1. 打开“中选记录”，只填药品名“吡拉西坦注射液”和供应省份“天津”。共 3 条，价格从低到高为 1.93、3.29、7.62 元。
+2. 用 `researcher01` 和口令 `meddemo` 登录，应打开“研究员工作台”。
+3. 打开“智能查询 → 手动输入 SQL”，运行 `SELECT COUNT(*) AS total FROM selected_item`，应返回 121。以上操作无需配置模型密钥。
+
+### 测试与重建（可选）
+
+下面的 `python` 指项目虚拟环境里的解释器。Windows 可替换为 `.\.venv\Scripts\python.exe`，macOS / Linux 可替换为 `.venv/bin/python`。
+
+```bash
+python src/test_backend.py       # 在数据库副本上测试登录、检索、核验和管理操作
+python src/test_ai_security.py   # 模型连接模拟、SQL 权限与资源限制
+python src/test_source_data.py   # 全国和地方公告明细入库
+# 以下两行仅用于从 PDF、HTML、Excel 等原始资料独立核对数据，安装额外依赖需要联网
+python -m pip install -r requirements-verify.txt
+python src/test_verified_data.py
+```
+
+**仅在单独解压的测试副本中重建。** 确认 `DB_PATH` 未设置，运行 `python src/build_db.py`。该脚本会删除并替换目标库，读取随项目附带的 `data/raw` 和 `data/processed`，无需重新下载或解析附件。日常启动请跳过。若需升级旧库，先备份，再按需使用 `src/migrate_catalog_evidence.py` 和 `src/migrate_audit.py`。
+
+### 配置自然语言查询（可选）
 
 测试智能查询时访问 `/ask`：手写 SQL 无需 API key；自然语言生成 SQL 需先在 `/settings` 填写 DeepSeek 或其他 OpenAI 兼容服务的 key、接口地址与模型。通过页面输入的 key 仅暂存于本机服务进程内，服务重启即清除；浏览器 Cookie 只保存随机会话标识。查询只开放业务表和来源证据表；登录用户还可访问四个核验视图。执行时使用 SQLite 授权器、只读设置、最多 200 行结果和执行预算。
 

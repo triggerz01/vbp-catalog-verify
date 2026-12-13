@@ -1,0 +1,5 @@
+# Extra packages for checking the original PDF, HTML and Excel sources.
+-r requirements.txt
+pdfplumber==0.11.11
+lxml==6.1.3
+openpyxl==3.1.5
